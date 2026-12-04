@@ -21,6 +21,20 @@ const delayed = async ({ waitTime }) => {
   return DONE;
 };
 
+test('reloaded domain errors respect procedure overrides', async () => {
+  let errors = { missing: 'Initial message' };
+  const method = async () => new metautil.DomainError('missing');
+  const script = () => ({ errors, method });
+  const procedure = new Procedure(script, 'method', createApplication());
+  errors = { missing: 'Updated message' };
+  const updated = await procedure.invoke({});
+  assert.strictEqual(updated.message, 'Updated message');
+  assert.strictEqual(updated.code, 'missing');
+  procedure.errors = { missing: 'Local override' };
+  const overridden = await procedure.invoke({});
+  assert.strictEqual(overridden.message, 'Local override');
+});
+
 test('lib/procedure - should create procedure correctly', async () => {
   const script = () => ({
     method: async ({ a, b }) => a + b,
