@@ -32,3 +32,27 @@ test('lib/application - should have correct application properties', () => {
   assert.strictEqual(application.auth, null);
   assert.strictEqual(application.watcher, null);
 });
+
+test('application closes network before storage', async () => {
+  const order = [];
+  const step = (name) => async () => {
+    await Promise.resolve();
+    order.push(name);
+  };
+  const context = {
+    listener: { close: step('listener') },
+    servers: [{ close: step('clients') }],
+    domain: { stop: step('domain') },
+    db: { stop: step('storage') },
+    lib: { stop: step('lib') },
+    providers: [],
+  };
+  await application.shutdown.call(context);
+  assert.deepStrictEqual(order, [
+    'listener',
+    'clients',
+    'domain',
+    'storage',
+    'lib',
+  ]);
+});
