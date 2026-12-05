@@ -218,6 +218,10 @@ const stop = async (signal = 'SIGINT', code = 0) => {
 };
 
 process.removeAllListeners('warning');
+process.stdout.on('error', (error) => {
+  if (impress.logger) impress.logger.toStdout = {};
+  if (error.code !== 'EPIPE') logError('Standard output')(error);
+});
 process.on('warning', logError('warning'));
 process.on('uncaughtException', logError('Uncaught exception'));
 process.on('unhandledRejection', logError('Unhandled rejection'));

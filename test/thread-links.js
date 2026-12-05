@@ -181,6 +181,28 @@ test('thread links - SIGTERM stops every thread over its link', async () => {
   }
 });
 
+test('a closed supervisor output pipe permits graceful shutdown', async () => {
+  const dir = await writeApp({ 'fixture.js': FIXTURE });
+  try {
+    const config = { ...LOG, toFile: ['error'] };
+    await fsp.writeFile(path.join(dir, 'config/log.js'), toSection(config));
+    const child = spawnApp(dir, 'prod');
+    const state = collect(child);
+    await untilOutput(state, 'App started');
+    const exiting = untilExit(child);
+    child.stdout.destroy();
+    requestStop(child, 'SIGTERM');
+    assert.strictEqual(await exiting, 0, state.output);
+    const logs = path.join(dir, 'log');
+    for (const file of await fsp.readdir(logs)) {
+      const log = await fsp.readFile(path.join(logs, file), 'utf8');
+      assert.doesNotMatch(log, /Uncaught exception:.*EPIPE/);
+    }
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('thread links - no impress messages on parentPort', async () => {
   const lib = path.join(ROOT, 'lib');
   const names = await fsp.readdir(lib);
