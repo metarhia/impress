@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const zlib = require('node:zlib');
 const path = require('node:path');
+const { PassThrough, Readable } = require('node:stream');
 const { Static } = require('../lib/static.js');
 
 const root = process.cwd();
@@ -67,4 +68,25 @@ test('lib/static - should throw error on unsupported compression', async () => {
       compressType: 'unsupported',
     });
   }, new Error('Unsupported compression type unsupported'));
+});
+
+test('lib/static - should close response when file stream fails', async () => {
+  const cache = new Static('lib', application, {});
+  const readable = new Readable({
+    read() {
+      this.push('data');
+      setImmediate(() => this.destroy(new Error('read failed')));
+    },
+  });
+  const res = new PassThrough();
+  res.writeHead = () => {};
+  const closed = new Promise((resolve) => {
+    res.on('close', resolve);
+  });
+  const console = { debug() {} };
+  cache.application = { console };
+  const req = { socket: {}, url: '/a.js', method: 'GET' };
+  cache.write(req, res, readable, 200, 'js');
+  await closed;
+  assert.strictEqual(res.destroyed, true);
 });
