@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix static files: close the response when reading the file fails midway,
+  instead of crashing on an unhandled stream error
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`
