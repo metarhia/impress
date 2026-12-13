@@ -2,6 +2,58 @@
 
 ## [Unreleased]
 
+- API files and registered methods can bind application data, such as a
+  sign-in proof, to the endpoint session of the connection with
+  `context.exportBinding(label, context?)` and
+  `context.client.exportBinding(label, context?)`: 32 bytes equal to the
+  client's `metacom.exportBinding` for the same label and context, and
+  `EPROTECTION` without an established session (`session: 'off'`, no session
+  offered, HTTP); it is not part of `context.protection`, and the typings of
+  `Context` and `Client` declare it
+- Add `application.register(unit, methods, { access })` returning
+  `unregister()`: start hooks register application services before the
+  server exists; only listed methods are exposed with Metacom `access`
+  semantics, registered methods shadow API files and appear in
+  `application.introspect`, and removal leaves no stale handler; unknown
+  options and unit or method names containing `.` or `/` are refused
+- Add optional `config/services.js` with `timeout`, `grace` and `queue`,
+  overridable per unit and method; defaults are `network.timeouts.request`,
+  the application queue and `grace = floor(lifecycle.stop / 2)`; durations
+  are integers 0..2147483647, `timeout: 0` is allowed only where a queue
+  bounds concurrency, and malformed sections are config errors
+- `config/services.js` accepts an optional `client` limit (integer
+  1..2147483647) at the section, unit and method level: the calls one
+  Metacom connection may have active or queued there. A call over a limit is
+  refused at once with 429 before it takes a queue slot; the counters are
+  independent and each must pass, and a count is released when the call
+  leaves (success, error, cancel, shutdown abort or a 408 timeout); calls
+  without a client are not limited
+- Every call has a `context.signal` that follows the caller (cancel packet,
+  connection close, aborted HTTP request), the timeout and the shutdown;
+  a timeout aborts the handler with `ETIMEOUT` and answers 408, replacing
+  `timeoutify` for procedures
+- Shutdown answers new calls with 503, waits up to the grace period, aborts
+  what remains with a 503 reason, waits for it to settle, then stops the
+  listener, storage and libraries; a call still queued never starts
+- Add server group option `owner: true`: one application group with one
+  thread owns storage roots; `application.worker` is `{ id, owner }`
+- Add optional `config/protection.js` (`session`, `requireKey`, `names`,
+  `protect`, `timeout`): the endpoint session policy and the selected
+  traffic of the application server; `protect` lists units or `unit/method`
+- Add `application.setProtection({ identity, trusted, verify })` for start
+  hooks on threads that serve the application, before the server exists;
+  it throws when called again, later, or in pool workers and balancers
+- Add `application.worker.server`: `true` on threads that serve the
+  application, where `register` and `setProtection` work
+- `application.register(unit, methods, { access, protect })`: methods
+  registered with `protect: true` or listed in `config/protection.js`, and
+  listed API files, refuse unsealed network calls with `EPROTECTION` (403
+  over HTTP) and never run for them
+- Each identity holding a `privateKey` is checked at start, before the
+  listener opens a port: a mismatched key pair or a public key that can not
+  be exported fails start
+- Handlers get `context.protection` and `context.sealed`; authorize by
+  `context.protection.endpoint.peer` only calls with `context.sealed`
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`
