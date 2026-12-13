@@ -28,6 +28,7 @@ export interface ServerGroup {
   tls?: boolean;
   domains?: Array<string>;
   application?: boolean;
+  owner?: boolean;
   balance?: string;
   redirect?: string;
   nagle?: boolean;
@@ -53,6 +54,21 @@ export interface NetworkConfig {
     size: number;
     timeout: number;
   };
+}
+
+export interface ServiceLimits {
+  timeout?: number;
+  client?: number;
+  queue?: NetworkConfig['queue'];
+}
+
+export interface UnitLimits extends ServiceLimits {
+  methods?: { [name: string]: ServiceLimits };
+}
+
+export interface ServicesConfig extends ServiceLimits {
+  grace?: number;
+  units?: { [name: string]: UnitLimits };
 }
 
 export interface LifecycleConfig {

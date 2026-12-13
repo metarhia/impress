@@ -8,6 +8,7 @@ const cwd = process.cwd();
 
 wt.workerData = { id: 0, kind: 'server', root: cwd, path: cwd, port: 8000 };
 const application = require('../lib/application.js');
+const { Calls } = require('../lib/procedure.js');
 
 test('lib/application - should have correct application properties', () => {
   assert.strictEqual(application instanceof EventEmitter, true);
@@ -40,6 +41,8 @@ test('application closes network before storage', async () => {
     order.push(name);
   };
   const context = {
+    calls: new Calls(),
+    config: null,
     listener: { close: step('listener') },
     servers: [{ close: step('clients') }],
     domain: { stop: step('domain') },

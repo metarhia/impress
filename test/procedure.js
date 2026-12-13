@@ -4,11 +4,13 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const metautil = require('metautil');
-const { Procedure } = require('../lib/procedure.js');
+const { Procedure, Calls } = require('../lib/procedure.js');
 
 const DONE = 'success';
 
 const createApplication = (timeouts = {}) => ({
+  finalization: false,
+  calls: new Calls(),
   semaphore: {
     async enter() {},
     leave() {},

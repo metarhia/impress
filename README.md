@@ -94,12 +94,121 @@ const res = await metacom.api.example.citiesByCountry({ countryId: 3 });
 ## Configuration
 
 Application settings are files in `application/config`: `network.js`,
-`lifecycle.js`, `scheduler.js`, `workers.js`, and `server.js`.
+`lifecycle.js`, `scheduler.js`, `workers.js`, and `server.js`, and the
+optional `services.js` described under Services.
 
 `server.js` holds server groups. Each `ports` entry is one thread, and an
 entry may be an array of ports. `protocols` are ALPN ids. `http/1.1` and `h2`
 come from metacom. Other protocols come from a dependency `metarhia.protocols`
 field. `balance` and `redirect` are group fields.
+
+A group may set `owner: true` to designate the one server thread that owns
+the application's storage root. At most one group is the owner. It must be an
+application group (no `balance`, no `redirect`) and plan exactly one thread:
+a single `ports` entry, which may be an array of ports served by that thread.
+The sandbox reads it as `application.worker.owner`, which is `false` on every
+other server thread, on pool workers, and when no group is marked. It is
+never derived from a port number. Code that opens a root checks
+`application.worker.owner` first and registers its storage service only
+there, so a storage call that reaches another thread answers 404.
+
+The invariant is one server thread per deployment opening a root: the owner
+group's thread. Impress plans exactly one and starts a replacement for a
+crashed owner only after the old thread has exited, so they never overlap.
+Nothing guards against a second process, application or program using the
+same directory, and a storage library's duplicate-open check covers one
+isolate only. There is no routing to the owner, no lock file and no
+multi-worker access to a root.
+
+## Services
+
+Application code, including a start hook, registers a service directly:
+
+```js
+const unregister = application.register('unit', { method }, { access });
+```
+
+`methods` is the exposure list: only the listed functions are callable, each
+as `method(args, context)`. `access` is `'public'` by default and follows
+Metacom: any other value needs a session. `register` returns
+`unregister()`, which removes only what this call registered, so a newer
+registration of the same name survives the removal of an older one. Registered methods shadow API
+files with the same unit and method name, are listed by
+`application.introspect`, and pass through the same application queue as API
+files. `register` throws on threads without an application server (pool
+workers, balancers) and once the application is shutting down. The sandbox
+tells them apart: `application.worker.server` is `true` exactly on the threads
+that serve the application, where `register` works, and `false` elsewhere.
+
+`context.signal` is an `AbortSignal` in every service method and API file. It
+aborts when the caller cancels, when the connection closes, when the call
+times out (reason `{ code: 'ETIMEOUT' }`, answered with 408), and when the
+application shuts down after its grace period (reason `{ code: 503 }`).
+Cancellation is cooperative: a handler that ignores the signal keeps running,
+and shutdown waits for it without a deadline.
+
+Optional `config/services.js` sets limits for registered services:
+
+```js
+({
+  timeout: 5000, // ms, default network.timeouts.request, 0 means no timer
+  grace: 2500, // ms, default Math.floor(lifecycle.stop / 2)
+  queue: { concurrency: 100, size: 1000, timeout: 3000 }, // default per unit
+  client: 64, // calls one client may have in flight, optional
+  units: {
+    globalstorage: {
+      timeout: 5000,
+      client: 32,
+      queue: { concurrency: 64, size: 256, timeout: 3000 },
+      methods: {
+        readRanges: {
+          timeout: 0,
+          client: 8,
+          queue: { concurrency: 16, size: 64, timeout: 3000 },
+        },
+      },
+    },
+  },
+});
+```
+
+A call takes a slot in the application queue, then the unit queue, then the
+method queue when configured. The timeout comes from the method, the unit,
+the section, then `network.timeouts.request`. `timeout: 0` is accepted only
+where a unit or method queue (or `queue` at the section level) bounds the
+concurrency, so a long stream is limited by its queue, the caller's signal,
+connection close and shutdown, never by the ordinary timer. `grace` must be
+less than `lifecycle.stop`. Unit and method names must not be empty or
+contain `.` or `/`.
+
+A method queue is taken inside the unit queue, so a method's `concurrency`
+plus `size` should stay below its unit's `concurrency`. Otherwise the calls
+waiting for a busy method hold unit slots and block the other methods of the
+unit (head-of-line blocking). `queue.timeout` is how long a call may wait for
+a slot; `0` means fail at once when no slot is free, not wait forever.
+
+`client` is an integer from 1 to 2147483647 at the section, unit and method
+level. It is the most calls one client, meaning one Metacom connection, may
+have active or queued at that scope at once: at the section for all registered
+service calls, at a unit for that unit, at a method for that method. The three
+limits are independent counters, checked in that order, and every one that is
+set must pass. A call over a limit is refused at once with 429 ("Too many
+requests") before it takes any queue slot, and leaves no count behind. A
+method's `client` does not override its unit's or the section's. The count is
+released when the call leaves, the same point that frees its queue slots: on
+success, error, cancel and shutdown abort, and on a timeout (408), even when a
+handler that ignores its signal keeps running. Calls without a client, such as
+an internal `application.invoke`, are not limited, and services that set no
+`client` are not counted at all. This keeps one client from filling a queue
+that other clients share.
+
+On shutdown the application first answers new calls with 503 and waits for
+active ones for `grace` ms. It then aborts the remaining calls with a 503
+reason and waits until they settle, so a write in progress is never
+abandoned. Only then does it stop listening, close client connections, and
+stop `domain`, `db` and `lib`. A call that waited in a queue while shutdown
+began does not start. The main thread's `lifecycle.stop` hard exit stays the
+outer bound.
 
 ## Threads
 

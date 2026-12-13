@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 
+import { Access } from './procedure';
+
 export * from './procedure';
 
 export interface Task {
@@ -57,6 +59,7 @@ export interface Listener {
 
 export interface Context {
   client: Client;
+  signal: AbortSignal;
   token?: string;
   session?: object;
 }
@@ -67,8 +70,14 @@ export interface Client {
   emit(name: string, data: object): void;
 }
 
+export type ServiceMethod = (args: any, context: Context) => unknown;
+
+export interface ServiceOptions {
+  access?: Access;
+}
+
 export interface Application extends EventEmitter {
-  worker: { id: string };
+  worker: { id: string; owner: boolean; server: boolean };
   server: { host: string; port: number; protocol: string };
   resources: Static;
   schemas: Schemas;
@@ -76,6 +85,11 @@ export interface Application extends EventEmitter {
   mode: string;
   introspect: (units: Array<string>) => Promise<object>;
   invoke: (target: InvokeTarget) => Promise<unknown>;
+  register(
+    unit: string,
+    methods: Record<string, ServiceMethod>,
+    options?: ServiceOptions,
+  ): () => void;
   on(event: 'loading', listener: Listener): this;
   once(event: 'loading', listener: Listener): this;
   on(event: 'loaded', listener: Listener): this;
