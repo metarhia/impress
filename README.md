@@ -35,6 +35,16 @@ handshake, no third-party dependencies.
 - Start server with `node server.js`
 - See [documentation and specifications](https://github.com/metarhia/Contracts)
 
+While testing this branch, use Metacom
+[xxii-unified](https://github.com/metarhia/metacom/pull/573) from commit
+`6e70f6f` or later on both the server and the client. Impress loads the
+application's copy first. Rebuild any bundled clients.
+
+This branch pins MetaSchema `123b84f` for strict records, dictionary keys
+and bounded integers. The published 2.2.2 lacks these declarations.
+Once both Git revisions are available to your checkout, run
+`npm ci --allow-git=root` with npm 12, followed by `npm test`.
+
 API endpoint example: `application/api/example.1/citiesByCountry.js`
 
 ```js
@@ -121,7 +131,7 @@ Those features will be implemented in nearest future (3-6 months):
 
 ## Requirements
 
-- Node.js v18.15 (up to v24.x)
+- Node.js v22 or newer
 - Linux (tested on Fedora v36-42, Ubuntu v20-25, CentOS v8-9, RHEL v8-10)
 - PostgreSQL v12-17 (recommended v15+)
 - OpenSSL v3.0+ (optional, for https & wss)
