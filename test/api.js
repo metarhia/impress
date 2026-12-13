@@ -51,3 +51,18 @@ test('lib/api load - should load API correctly', async () => {
   assert.strictEqual(add.assert, null);
   assert.strictEqual(add.examples, null);
 });
+
+test('lib/api load - protect comes from the config list', async () => {
+  const list = ['example/add', 'other'];
+  const config = { network: { timeouts: {} }, protection: { protect: list } };
+  const listed = new Api('api', { ...application, config });
+  await listed.load();
+  assert.strictEqual(listed.collection.example['1'].add.protect, true);
+  const plain = new Api('api', application);
+  await plain.load();
+  assert.strictEqual(plain.collection.example['1'].add.protect, false);
+  const unit = { ...config, protection: { protect: ['example'] } };
+  const whole = new Api('api', { ...application, config: unit });
+  await whole.load();
+  assert.strictEqual(whole.collection.example['1'].add.protect, true);
+});

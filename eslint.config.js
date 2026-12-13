@@ -26,6 +26,7 @@ module.exports = [
     files: ['test/fixtures/**/*.js'],
     languageOptions: {
       globals: {
+        context: true,
         DomainError: true,
         metarhia: true,
         node: true,

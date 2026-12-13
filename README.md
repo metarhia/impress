@@ -95,7 +95,8 @@ const res = await metacom.api.example.citiesByCountry({ countryId: 3 });
 
 Application settings are files in `application/config`: `network.js`,
 `lifecycle.js`, `scheduler.js`, `workers.js`, and `server.js`, and the
-optional `services.js` described under Services.
+optional `services.js` and `protection.js` described under Services and
+Protection of connections.
 
 `server.js` holds server groups. Each `ports` entry is one thread, and an
 entry may be an array of ports. `protocols` are ALPN ids. `http/1.1` and `h2`
@@ -130,7 +131,8 @@ const unregister = application.register('unit', { method }, { access });
 
 `methods` is the exposure list: only the listed functions are callable, each
 as `method(args, context)`. `access` is `'public'` by default and follows
-Metacom: any other value needs a session. `register` returns
+Metacom: any other value needs a session. `protect: true` makes the methods
+require a sealed call, see Protection of connections. `register` returns
 `unregister()`, which removes only what this call registered, so a newer
 registration of the same name survives the removal of an older one. Registered methods shadow API
 files with the same unit and method name, are listed by
@@ -209,6 +211,149 @@ abandoned. Only then does it stop listening, close client connections, and
 stop `domain`, `db` and `lib`. A call that waited in a queue while shutdown
 began does not start. The main thread's `lifecycle.stop` hard exit stays the
 outer bound.
+
+## Protection of connections
+
+Impress serves ordinary traffic over TLS or plain HTTP as configured. Selected
+methods can additionally be sealed in an endpoint session that authenticates
+the client by its own key, whatever terminates TLS in front of the
+application. The mechanism is Metacom's (see its "Protection of a connection"
+and "Sealed traffic" sections); Impress supplies the policy of the application
+server from configuration and from start hooks. By default nothing is
+selected, no session is offered and traffic is unchanged.
+
+Optional `config/protection.js` sets the responder side of the session and the
+selection:
+
+```js
+({
+  session: 'auto', // 'off', 'auto' (default) or 'required'
+  requireKey: true, // the client must present a key that trusted or verify accept
+  names: ['wss://node.example.com'], // audiences answered, any when empty
+  protect: ['globalstorage', 'chat/send'], // units or unit/method names
+  timeout: 10000, // handshake ms, default 10000
+});
+```
+
+Every field is optional; an unknown key, a `null`, a value of the wrong type,
+a `protect` entry that is not `unit` or `unit/method` (`'*'` and versions are
+not accepted) and a `timeout` outside 1 to 2147483647 fail start.
+`session: 'required'` needs an `identity` and `requireKey` needs `trusted` or
+`verify`, given as below; start fails without them.
+
+Keys and callbacks are given by code, in a start hook:
+
+```js
+application.setProtection({
+  identity: { publicKey, privateKey, credential },
+  trusted: ['sha-256:5d41...'], // accepted client keys, optional
+  verify: async (peer) => isKnownDevice(peer), // judges a client key, optional
+});
+```
+
+- `identity` is the server key: `{ publicKey, privateKey }` or
+  `{ publicKey, sign }` with an optional JSON `credential`, Ed25519 or ECDSA
+  P-256, or a function that returns one. Without an identity the server
+  answers a client's hello with `unsupported`, so protected methods can not be
+  called over the network. `trusted` and `verify` judge client keys, as in
+  Metacom.
+- It works only in a start hook, before the application server exists. It
+  throws when called again, once the server exists (for example from a
+  `started` handler or a call), while the application shuts down, and on
+  threads that have no application server, such as pool workers. Start hooks
+  run on pool workers too, so a hook that runs on every thread guards the call
+  with `application.worker.server`, which is `true` exactly on the threads
+  that serve the application. Do not guard it with `application.worker.owner`:
+  every application server thread builds its own Server and needs its own
+  identity, and a thread without one answers a client's hello with
+  `unsupported`, so its protected methods are unreachable. Storage
+  registration stays behind `application.worker.owner`, but the identity must
+  be available on every server thread, so it can not live only in the owner's
+  storage.
+- Impress checks every identity that holds a `privateKey` before the
+  listener opens a port: the private key signs a label of Impress and the
+  public key verifies it. A mismatched pair, or a public key that is not
+  extractable (every handshake sends it), fails start with a `TypeError`.
+  A function identity is called once at start and each identity it returns is
+  checked once. An identity with a `sign` hook is not probed, because a hook
+  may refuse other inputs; Metacom checks its signatures at every handshake.
+
+A method is protected when `config/protection.js` lists its unit or
+`unit/method`, or when it is registered with `protect`:
+
+```js
+application.register('unit', { method }, { access, protect: true });
+```
+
+`protect` must be a boolean, and `register` still rejects any other unknown
+option. Config entries apply to API files and to registered methods of the
+unit, and `protect: true` to the methods of that registration. The server
+selection is their union, read live: an unregistered method is no longer
+protected, nor exposed, and a newer registration of the name decides for
+itself. The selection also covers the names of events, listed by unit or
+`unit/event` in the config.
+
+- A protected method never runs for an unsealed call over a network link: the
+  caller gets `EPROTECTION` over WebSocket, and 403 with `EPROTECTION` over
+  HTTP, which carries no session. A local link, which is not a network, runs
+  it.
+- The selection function is synchronous and Metacom asks it for every name,
+  `system/introspect` included. Impress answers `false` for what is not
+  selected, so introspection stays open unless `system` or
+  `system/introspect` is listed. Introspection lists protected methods too.
+- A sealed call runs with `context.sealed === true` and the session in
+  `context.protection`, in API files and in registered methods alike;
+  `application.server.protocol` stays `'http'` or `'https'`. Authorize by
+  `context.protection.endpoint.peer` only calls with `context.sealed`:
+  `peer` names the key that completed the handshake, and whoever terminates
+  TLS or relays an unencrypted hop can write unsealed packets on the same
+  connection.
+
+```js
+async ({ text }, context) => {
+  const { peer } = context.protection.endpoint;
+  if (!context.sealed || !peer) throw new Error('Sealed calls by key only');
+  return chat.post(peer.fingerprint, text);
+};
+```
+
+### Binding application data to the session
+
+A handler can derive bytes that only the two ends of the connection's endpoint
+session can compute, to bind application data, such as a sign-in proof, to
+that session. A proof signed over these bytes is useless in any other
+session, even when a relay forwards it:
+
+```js
+async ({ challenge }, context) => {
+  const label = 'chat.example/signin';
+  const expected = await context.exportBinding(label, challenge);
+  // context.client.exportBinding(label, challenge) is the same
+  return verifyProof(expected);
+};
+```
+
+- `context.exportBinding(label, context)` and
+  `context.client.exportBinding(label, context)` are Metacom's, in API files
+  and in registered methods alike: 32 bytes, equal to what the client gets
+  from `metacom.exportBinding` with the same `label` and `context`. Metacom's
+  "Binding application data to the session" gives the derivation and the
+  limits: a `label` of 1 to 64 visible ASCII characters, a `context` of at
+  most 1024 bytes. A `Uint8Array` created in an API file or a hook is
+  accepted as `context`.
+- It is not part of `context.protection`, which describes the session and
+  never carries a secret. The session's secret stays inside Metacom, and
+  Impress builds, logs and reports nothing that holds the bytes.
+- It rejects with `EPROTECTION` without an established session: the server
+  has `session: 'off'`, the client did not offer one or was refused, the
+  session is pending, failed or ended, or the call came over HTTP, which
+  carries none. The call itself need not be sealed, but the session must
+  exist, and a client starts it with its first sealed call.
+- An internal `application.invoke` context has no client and so no binding.
+- Name labels after the application, such as `chat.example/signin`, so that
+  bytes made for one purpose are never accepted for another. The `metacom/`
+  prefix is reserved for Metacom and is refused.
+- Treat the bytes as secret if you use them as a key.
 
 ## Threads
 

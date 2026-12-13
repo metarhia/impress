@@ -355,6 +355,74 @@ for (const [name, services, expected] of SERVICES_INVALID) {
   });
 }
 
+const protectionMessages = async (protection) => {
+  const config = await loadConfig();
+  config.protection = protection;
+  return collectConfigErrors(config, root);
+};
+
+const PROTECTION_VALID = [
+  ['absent', undefined],
+  ['empty', {}],
+  [
+    'every field',
+    {
+      session: 'required',
+      requireKey: true,
+      names: ['wss://node.example.com'],
+      protect: ['gs', 'chat/send', 'unit/m'],
+      timeout: 5000,
+    },
+  ],
+  ['session off', { session: 'off' }],
+  ['session auto', { session: 'auto' }],
+  ['largest timeout', { timeout: 2147483647 }],
+];
+
+for (const [name, protection] of PROTECTION_VALID) {
+  test(`config/protection.js - ${name} passes`, async () => {
+    assert.deepStrictEqual(await protectionMessages(protection), []);
+  });
+}
+
+const PROTECTION_INVALID = [
+  ['unknown key', { protects: [] }, 'Field "protects" is not expected'],
+  ['unknown session', { session: 'always' }, 'protection.session'],
+  ['text requireKey', { requireKey: 'yes' }, 'protection.requireKey'],
+  ['text names', { names: 'a' }, 'protection.names'],
+  ['empty audience', { names: [''] }, 'names entry ""'],
+  ['number audience', { names: [1] }, 'protection.names[0]'],
+  ['long audience', { names: ['a'.repeat(1025)] }, 'names entry'],
+  ['text protect', { protect: 'gs' }, 'protection.protect'],
+  ['number entry', { protect: [1] }, 'protection.protect[0]'],
+  ['all traffic', { protect: ['*'] }, 'protect entry "*"'],
+  ['empty entry', { protect: [''] }, 'protect entry ""'],
+  ['dotted unit', { protect: ['gs.2'] }, 'protect entry "gs.2"'],
+  ['deep entry', { protect: ['gs/a/b'] }, 'protect entry "gs/a/b"'],
+  ['empty method', { protect: ['gs/'] }, 'protect entry "gs/"'],
+  ['zero timeout', { timeout: 0 }, 'timeout must be an integer from 1'],
+  ['negative timeout', { timeout: -1 }, 'timeout must be an integer from 1'],
+  ['fractional timeout', { timeout: 1.5 }, 'timeout must be an integer'],
+  ['timer overflow', { timeout: 2 ** 31 }, 'timeout must be an integer'],
+  ['text timeout', { timeout: 'x' }, 'protection.timeout'],
+  ['null session', { session: null }, 'protection.session must not be null'],
+  ['null protect', { protect: null }, 'protection.protect must not be null'],
+  ['null timeout', { timeout: null }, 'protection.timeout must not be null'],
+  ['null section', null, 'protection.js must define an object'],
+  ['number section', 5, 'protection.js must define an object'],
+  ['array section', [], 'protection.js must define an object'],
+];
+
+for (const [name, protection, expected] of PROTECTION_INVALID) {
+  test(`config/protection.js - ${name} fails`, async () => {
+    const messages = await protectionMessages(protection);
+    const text = messages.join('\n');
+    assert.ok(messages.length > 0, 'no messages');
+    assert.ok(text.includes(expected), text);
+    assert.ok(text.includes('application/config/protection.js'), text);
+  });
+}
+
 const HTTP = ['http/1.1'];
 const NETWORK_PLAN = {
   nagle: true,

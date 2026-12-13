@@ -1,5 +1,12 @@
 import { EventEmitter } from 'node:events';
 
+import type {
+  EndpointIdentity,
+  EndpointIdentitySource,
+  EndpointKey,
+  Protection,
+} from 'metacom';
+
 import { Access } from './procedure';
 
 export * from './procedure';
@@ -60,6 +67,15 @@ export interface Listener {
 export interface Context {
   client: Client;
   signal: AbortSignal;
+  // Protection of the connection of the call. Authorize by
+  // protection.endpoint.peer only calls with sealed true
+  protection: Protection;
+  // The call arrived sealed in the endpoint session of its connection
+  sealed: boolean;
+  // Bytes bound to the endpoint session of the connection of the call, see
+  // Metacom exportBinding. Rejects with EPROTECTION without a session and
+  // for a context without a client
+  exportBinding(label: string, context?: Uint8Array): Promise<Uint8Array>;
   token?: string;
   session?: object;
 }
@@ -67,6 +83,8 @@ export interface Context {
 export interface Client {
   ip: string;
   session?: object;
+  // The same as context.exportBinding, for the connection of the client
+  exportBinding(label: string, context?: Uint8Array): Promise<Uint8Array>;
   emit(name: string, data: object): void;
 }
 
@@ -74,9 +92,21 @@ export type ServiceMethod = (args: any, context: Context) => unknown;
 
 export interface ServiceOptions {
   access?: Access;
+  protect?: boolean;
+}
+
+// Keys and callbacks of the endpoint session of the application server
+export interface ProtectionKeys {
+  // An identity with a privateKey is checked against its publicKey, whose
+  // key must be extractable; a function is asked at every handshake
+  identity?: EndpointIdentity | EndpointIdentitySource | null;
+  trusted?: ReadonlyArray<string | CryptoKey>;
+  verify?: (peer: EndpointKey) => boolean | Promise<boolean>;
 }
 
 export interface Application extends EventEmitter {
+  // server: this thread serves the application, so register and
+  // setProtection work here; false on pool workers and balancers
   worker: { id: string; owner: boolean; server: boolean };
   server: { host: string; port: number; protocol: string };
   resources: Static;
@@ -90,6 +120,8 @@ export interface Application extends EventEmitter {
     methods: Record<string, ServiceMethod>,
     options?: ServiceOptions,
   ): () => void;
+  // Only in a start hook, before the application server exists
+  setProtection(keys: ProtectionKeys): void;
   on(event: 'loading', listener: Listener): this;
   once(event: 'loading', listener: Listener): this;
   on(event: 'loaded', listener: Listener): this;
