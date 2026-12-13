@@ -9,87 +9,57 @@
 
 </div>
 
-**Enterprise** application server for **[Node.js](http://nodejs.org)**: secure,
-lightweight, interactive, and scalable.
-
-## Description
-
-**First** Node.js server scaled with **multithreading** and extra thin workload
-**isolation**. Optimized for **high-intensive** data exchange, rapid development,
-and **clean architecture**. Provides everything you need out of the box for
-**reliable** and **efficient backend**, network communication with web and mobile
-clients, protocol-agnostic **API**, run-time type validation, real-time and
-in-memory data processing, and **reliable stateful** services.
-
-**Weak sides**: not a good choice for content publishing including blogs and
-online stores, server-side rendering, serving static content and stateless
-services.
-
-**Strong sides**: security and architecture for enterprise-level applications,
-long-lived connections over websocket to minimize overhead for cryptographic
-handshake, no third-party dependencies.
+Impress is a Node.js application server for stateful services. It loads
+application code in worker threads, exposes methods through Metacom over
+HTTP and WebSocket, and validates API data and configuration with MetaSchema.
 
 ## Quick start
 
-- See project template: [metarhia/Example](https://github.com/metarhia/Example)
-- Start server with `node server.js`
-- See [documentation and specifications](https://github.com/metarhia/Contracts)
+Use Node.js 22 or later. Use the same Metacom on the server and the client
+and rebuild any bundled clients after an update. Impress loads the
+application's copy first.
 
-API endpoint example: `application/api/example.1/citiesByCountry.js`
+Until their next releases Impress takes Metacom, MetaSchema and Metautil from
+GitHub. The published MetaSchema 2.2.2 lacks strict records, dictionary keys
+and bounded integers. `package-lock.json` holds the tested revisions.
+All packages here share one Metautil 6 through `overrides` of
+`package.json`. An application needs the same dependency and `overrides` in
+its own `package.json`, since npm reads them only there. When the application
+has a Metautil or Metacom of its own beside that of Impress, the server works
+with both and logs a warning at the start. It names the package, both versions
+and their places.
+In a checkout run `npm ci --allow-git=root` with npm 12, followed by
+`npm test`.
+
+In an Impress project, put this method in `application/api/math/add.js`.
 
 ```js
-async ({ countryId }) => {
-  const fields = ['cityId', 'name'];
-  const where = { countryId };
-  const data = await db.select('City', fields, where);
-  return { result: 'success', data };
+({
+  access: 'public',
+  parameters: { a: 'number', b: 'number' },
+  returns: 'number',
+  method: async ({ a, b }) => a + b,
+});
+```
+
+Start the application with `node server.js`. With the server group below,
+a Node.js client can discover and call the method directly.
+
+```js
+const { Metacom } = require('metacom');
+
+const main = async () => {
+  const client = await Metacom.connect('ws://127.0.0.1:8000/api');
+  try {
+    await client.load('math');
+    console.log(await client.api.math.add({ a: 2, b: 3 })); // 5
+  } finally {
+    client.close();
+  }
 };
+
+main().catch(console.error);
 ```
-
-You can call it from client-side:
-
-```js
-const res = await metacom.api.example.citiesByCountry({ countryId: 3 });
-```
-
-## Metarhia and impress application server way
-
-- Applied code needs to be simple and secure, so we use sandboxing with v8
-  isolated contexts, worker threads and javascript closures;
-- Domain code should be separated from system code; so we use DDD, layered
-  (onion) architecture, DI, SOLID and GRASP principles, contract-based approach;
-- Impress supports stateful applications with RPC and client-session sticky to
-  servers; microservices, centralized or distributed architecture;
-- No I/O is faster even than async I/O, so we hold state in memory, share it
-  among multiple threads and use lazy I/O for persistent storage;
-- We use just internal trusted dependencies, no third-party npm packages;
-  total Metarhia technology stack size is less than 2mb.
-
-## Features
-
-- **API auto-routing** calls to `endpoint` for rapid API development (no need to add routes manually)
-- **API concurrency**: request execution timeout and execution queue with both timeout and size limitations
-- **Schemas** for API contract, data structures validation, and domain models
-- **Application server** supports different API styles: RPC over AJAX and over Websocket, REST, and web hooks
-- **Multiple protocols** support: HTTP, HTTPS, WS, WSS
-- **Auto loader** with `start` hooks, namespace generation for code and dependencies
-- **Live reload** of code through filesystem watch
-- **Graceful shutdown** with `stop` hooks
-- **Minimal dependencies** and reduced code size
-- **Layered architecture**: api, domain logic, data access layer, and system code layer (hidden)
-- **Code sandboxing** for enhanced security and execution context isolation
-- **Code protection**: reference pollution prevention, prototype pollution prevention
-- **Multi-threading** for CPU utilization and execution isolation
-- **Load balancing** for simple scaling with redirection to multiple ports
-- **Caching**: in-memory caching for APIs and static files
-- **Configuration**: environment-specific application settings
-- **Database access** layer compatible with PostgreSQL with SQL-injection protection
-- **Persistent sessions** with authentication, groups, and anonymous sessions
-- **Buffered logging** (lazy write) with log rotation (keep logs N days) and console interface
-- **Testing**: integrated node.js native test runner and table-test support
-- **Inter-process** communication and shared memory used for state management
-- **File utilities**: upload, download, support for partial content and streaming
-- **Task Management**: scheduled task execution at specific intervals or certain times
 
 ## Configuration
 
@@ -110,6 +80,10 @@ and `pool` (`application.invoke`, routed to a pool worker and released when
 the call settles); threads serve `thread/stop` and, with application code,
 `pool/run`. A `thread/ready` event tells threads that all of them started.
 
+A thread that only redirects or runs a protocol provider loads the packages of
+Metarhia and none of the other dependencies of the application. A provider loads
+its own.
+
 ## TODO list
 
 Those features will be implemented in nearest future (3-6 months):
@@ -121,7 +95,7 @@ Those features will be implemented in nearest future (3-6 months):
 
 ## Requirements
 
-- Node.js v18.15 (up to v24.x)
+- Node.js v22 or newer
 - Linux (tested on Fedora v36-42, Ubuntu v20-25, CentOS v8-9, RHEL v8-10)
 - PostgreSQL v12-17 (recommended v15+)
 - OpenSSL v3.0+ (optional, for https & wss)

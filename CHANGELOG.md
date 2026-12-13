@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+- Expose camel-case aliases for Node.js modules such as `node.workerThreads`.
+- Breaking: use Metautil 6. Application code gets it as `metarhia.metautil`:
+  `delay`, `timeout` and `timeoutify` take whole milliseconds only,
+  `Semaphore` and `Pool` have changed methods, and an `Error` or `DomainError`
+  has a `name` field of its own. It is the name of its class, stands in the log
+  instead of `Error` and appears when the error is written as JSON. See the
+  changelog of Metautil for the rest.
+- Breaking: a job of `application.invoke` or the scheduler names a function in
+  `lib`, `domain`, `db`, `bus` or `api` that is an own property of its module,
+  and its `args` are an object. Other names, such as `node.os.hostname`, are
+  not found.
+- Start an exclusive job only when the shared jobs of its worker have ended,
+  and no other job beside it. A shared job that outlives its timeout also
+  holds its worker.
+- Remove the dependency `js-yaml`, which Impress did not use. An application
+  that uses it lists it in its own `package.json`.
+- Keep an exclusive pool worker until a job that outlived its timeout has
+  ended or the worker was replaced.
+- Load only the packages of Metarhia in threads that redirect or run a
+  protocol provider. Name a package that can not be loaded once.
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`
@@ -10,6 +30,8 @@
   path; those signals terminate the process without running handlers
 - Index IP addresses from a certificate, and apply certificate folders in
   sorted order so one name keeps a stable certificate
+- Replace a crashed pool worker in the pool. Return the worker after a shared
+  call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 
