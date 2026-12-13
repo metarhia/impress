@@ -36,6 +36,7 @@ import {
   WorkersConfig,
   SessionsConfig,
   ServicesConfig,
+  ProtectionConfig,
   CacheConfig,
 } from './config';
 import { Application, Context } from './core';
@@ -61,6 +62,7 @@ declare global {
     const workers: WorkersConfig;
     const sessions: SessionsConfig;
     const services: ServicesConfig | undefined;
+    const protection: ProtectionConfig | undefined;
     const cache: CacheConfig | undefined;
   }
 

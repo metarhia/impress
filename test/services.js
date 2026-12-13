@@ -147,6 +147,77 @@ test('services - invalid registration changes nothing', () => {
   assert.strictEqual(application.services.units.size, 0);
 });
 
+test('services - protect is a boolean option', () => {
+  prepare();
+  const good = async () => 0;
+  for (const protect of ['yes', 1, null, {}]) {
+    const options = { protect };
+    assert.throws(() => application.register('unit', { good }, options));
+  }
+  assert.strictEqual(application.services.units.size, 0);
+  application.register('plain', { good });
+  application.register('shut', { good }, { protect: true });
+  application.register('open', { good }, { protect: false });
+  assert.strictEqual(
+    application.getMethod('plain', '*', 'good').protect,
+    false,
+  );
+  assert.strictEqual(application.getMethod('shut', '*', 'good').protect, true);
+  assert.strictEqual(application.getMethod('open', '*', 'good').protect, false);
+});
+
+test('services - the selection holds the list and registrations', () => {
+  prepare();
+  application.config.protection = { protect: ['listed', 'part/one'] };
+  const good = async () => 0;
+  application.register('part', { one: good, two: good });
+  application.register('shut', { one: good, two: good }, { protect: true });
+  application.register('open', { one: good });
+  const names = {
+    listed: true,
+    'listed/any': true,
+    'listed.2/any': true,
+    'part/one': true,
+    'part.1/one': true,
+    'part/two': false,
+    part: false,
+    'shut/one': true,
+    'shut/two': true,
+    'shut.3/two': true,
+    shut: false,
+    'shut/other': false,
+    'open/one': false,
+    'system/introspect': false,
+    'nothing/at': false,
+  };
+  for (const name of Object.keys(names)) {
+    assert.strictEqual(application.isProtected(name), names[name], name);
+  }
+  const entry = application.getMethod('part', '*', 'one');
+  assert.strictEqual(entry.protect, true);
+  assert.strictEqual(application.getMethod('part', '*', 'two').protect, false);
+});
+
+test('services - the selection of a removed unit is gone', () => {
+  prepare();
+  const good = async () => 0;
+  const first = application.register('svc', { one: good }, { protect: true });
+  const second = application.register('svc', { two: good }, { protect: true });
+  assert.strictEqual(application.isProtected('svc/one'), true);
+  first();
+  assert.strictEqual(application.isProtected('svc/one'), false);
+  assert.strictEqual(application.isProtected('svc/two'), true);
+  second();
+  assert.strictEqual(application.isProtected('svc/two'), false);
+  const newer = application.register('svc', { one: good }, { protect: true });
+  const older = application.register('svc', { one: good });
+  newer();
+  assert.strictEqual(application.isProtected('svc/one'), false);
+  older();
+  assert.strictEqual(application.services.units.size, 0);
+  assert.strictEqual(application.isProtected('svc/one'), false);
+});
+
 test('services - removal is identity checked', async () => {
   prepare();
   const first = async () => 'first';

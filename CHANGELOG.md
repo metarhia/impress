@@ -16,6 +16,15 @@
   The class of an error can have any name.
 - Name the first ten mismatches in the answer to wrong arguments and the
   number of the others.
+- Check the session of a call again after it has waited in a queue or for
+  the guard. A call whose session was deleted, has expired or was replaced
+  on its connection gets 403, and a newer session of the connection stays.
+  Public methods run without a session then.
+- Keep sessions and accounts of the built-in provider apart for each
+  provider instance. An application's own provider can end the sessions of
+  open connections with one optional method, `useSession(session)`, which
+  counts a use and returns whether the session is still valid. It replaces
+  `isSessionExpired` and `touchSession`, which no release had.
 - Free the queues and client counts of a service once no call uses them.
   Units registered and removed again left their queues in memory.
 - Breaking: refuse to start when a file of `schemas`, `lib`, `db`, `bus` or
@@ -53,18 +62,20 @@
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
   that still sets the fields fails validation.
+- Sign out every open connection of a session deleted from the built-in
+  provider.
 - Load the other files of a directory when one file of `api`, `lib`, `db`,
   `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
 - Use the highest API version with methods for unversioned calls,
   discovery and internal names as watched files disappear and return.
   Remove empty versions, signatures and units.
-- Add `application.register(unit, methods, { access })` and return a
+- Add `application.register(unit, methods, { access, protect })` and return a
   cleanup function. Registered services and file methods share discovery,
   execution, cancellation and shutdown. Explicit system methods take priority
   over built-in discovery.
-- Validate server groups, queues, services and cache settings using
-  MetaSchema. Check provider availability, owner uniqueness and cross-section
-  limits before startup.
+- Validate server groups, queues, services, cache settings and protection
+  using MetaSchema. Check provider availability, owner uniqueness and
+  cross-section limits before startup.
 - Add `application.worker.server` and `application.worker.owner`. A single
   application thread can own storage.
 - Add optional `config/services.js`. Check per-client limits before admission,
@@ -73,6 +84,10 @@
   `context.signal` and the handler keeps its slots until it settles.
 - Reject new and queued calls on shutdown. Give active handlers a grace
   period, abort remaining work and wait for cleanup before stopping storage.
+- Add `config/protection.js` and `application.setProtection`. Check server key
+  pairs before listening. Refuse unsealed network calls to selected methods.
+  Handlers can use Metacom's `context.sealed`, `context.protection` and
+  `context.exportBinding()`. Use Metacom `xxii-unified` pending release.
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`
@@ -84,8 +99,9 @@
 - Pool workers no longer load `static` and `cert`
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
-- Apply `timeouts.request` of a server group to its API and service methods,
-  which used only the value from `network.js`
+- Expire sessions of the built-in provider after `sessions.expire` ms without
+  use, on open connections too. Apply `timeouts.request` of a server group to
+  its API and service methods, which used only the value from `network.js`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

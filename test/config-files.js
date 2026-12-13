@@ -418,6 +418,58 @@ testSection(
   ].map((item) => [...item, TOGETHER]),
 );
 
+const PROTECTION_VALID = [
+  ['absent', undefined],
+  ['empty', {}],
+  [
+    'every field',
+    {
+      session: 'required',
+      requireKey: true,
+      names: ['wss://node.example.com'],
+      protect: ['gs', 'chat/send', 'unit/m'],
+      timeout: 5000,
+    },
+  ],
+  ['session off', { session: 'off' }],
+  ['session auto', { session: 'auto' }],
+  ['largest timeout', { timeout: 2147483647 }],
+];
+
+const PROTECTION_INVALID = [
+  [
+    'unknown key',
+    { protects: [] },
+    'Field "protection.protects" is not expected',
+  ],
+  ['unknown session', { session: 'always' }, 'protection.session'],
+  ['text requireKey', { requireKey: 'yes' }, 'protection.requireKey'],
+  ['text names', { names: 'a' }, 'protection.names'],
+  ['empty audience', { names: [''] }, 'protection.names[0]'],
+  ['number audience', { names: [1] }, 'protection.names[0]'],
+  ['long audience', { names: ['a'.repeat(1025)] }, 'protection.names[0]'],
+  ['text protect', { protect: 'gs' }, 'protection.protect'],
+  ['number entry', { protect: [1] }, 'protection.protect[0]'],
+  ['all traffic', { protect: ['*'] }, 'protection.protect[0]'],
+  ['empty entry', { protect: [''] }, 'protection.protect[0]'],
+  ['dotted unit', { protect: ['gs.2'] }, 'protection.protect[0]'],
+  ['deep entry', { protect: ['gs/a/b'] }, 'protection.protect[0]'],
+  ['empty method', { protect: ['gs/'] }, 'protection.protect[0]'],
+  ['zero timeout', { timeout: 0 }, 'protection.timeout'],
+  ['negative timeout', { timeout: -1 }, 'protection.timeout'],
+  ['fractional timeout', { timeout: 1.5 }, 'protection.timeout'],
+  ['timer overflow', { timeout: 2 ** 31 }, 'protection.timeout'],
+  ['text timeout', { timeout: 'x' }, 'protection.timeout'],
+  ['null session', { session: null }, 'protection.session'],
+  ['null protect', { protect: null }, 'protection.protect'],
+  ['null timeout', { timeout: null }, 'protection.timeout'],
+  ['null section', null, 'protection'],
+  ['number section', 5, 'protection'],
+  ['array section', [], 'protection'],
+];
+
+testSection('protection', PROTECTION_VALID, PROTECTION_INVALID);
+
 const HTTP = ['http/1.1'];
 const NETWORK_PLAN = {
   nagle: true,

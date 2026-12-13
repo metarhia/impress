@@ -12,4 +12,5 @@ module.exports = {
   workers: Schema.from(require('./workers.js')),
   sessions: Schema.from(require('./sessions.js')),
   services: Schema.from(require('./services.js')),
+  protection: Schema.from(require('./protection.js')),
 };

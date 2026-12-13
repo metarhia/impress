@@ -14,6 +14,7 @@ export interface Procedure {
   parameters: Schema | null;
   returns: Schema | null;
   access: Access;
+  protect: boolean;
   timeout: number;
   target: CallTarget | null;
   invoke(context: Context, args?: object): Promise<unknown>;

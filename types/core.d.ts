@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 
-import type { Context, ServerHandler } from 'metacom';
+import type { Context, ProtectionPolicy, ServerHandler } from 'metacom';
 import type { Access, CallTarget } from './procedure';
 
 export type { Context, Client } from 'metacom';
@@ -63,6 +63,7 @@ export type ServiceMethod = ServerHandler;
 
 export interface ServiceOptions {
   access?: Access;
+  protect?: boolean;
 }
 
 // A non-empty key is used as given. Otherwise calls count by IPv4 address
@@ -77,9 +78,13 @@ export type Guard = (
   args: unknown,
 ) => Error | null | undefined | Promise<Error | null | undefined>;
 
+export type ProtectionKeys = Pick<ProtectionPolicy, 'trusted' | 'verify'> & {
+  identity?: NonNullable<ProtectionPolicy['identity']>;
+};
+
 export interface Application extends EventEmitter {
-  // server: this thread serves the application, so register works here;
-  // false on pool workers and balancers
+  // server: this thread serves the application, so register and
+  // setProtection work here; false on pool workers and balancers
   worker: { id: string; owner: boolean; server: boolean };
   server: { host: string; port: number; protocol: string };
   resources: Static;
@@ -93,6 +98,8 @@ export interface Application extends EventEmitter {
     methods: Record<string, ServiceMethod>,
     options?: ServiceOptions,
   ): () => void;
+  // Only in a start hook, before the application server exists
+  setProtection(keys: ProtectionKeys): void;
   setLimitKey(keyOf: LimitKey): void;
   // One guard per application, a second call throws
   setGuard(guard: Guard): void;

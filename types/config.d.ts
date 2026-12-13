@@ -67,6 +67,14 @@ export interface ServicesConfig extends ServiceLimits {
   units?: { [name: string]: UnitLimits };
 }
 
+export interface ProtectionConfig {
+  session?: 'off' | 'auto' | 'required';
+  requireKey?: boolean;
+  names?: Array<string>;
+  protect?: Array<string>;
+  timeout?: number;
+}
+
 export interface LifecycleConfig {
   start: number;
   stop: number;
@@ -94,5 +102,6 @@ export interface SessionsConfig {
   characters: string;
   length: number;
   secret: string;
+  // Milliseconds since the last use, 0 keeps sessions until deleted
   expire: number;
 }
