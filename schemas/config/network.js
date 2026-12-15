@@ -1,12 +1,5 @@
-({
-  nagle: 'boolean',
-  timeouts: {
-    bind: 'number',
-    request: 'number',
-  },
-  queue: {
-    concurrency: 'number',
-    size: 'number',
-    timeout: 'number',
-  },
-});
+'use strict';
+
+const { record, queue, timeouts } = require('../fields.js');
+
+module.exports = record({ nagle: 'boolean', queue, timeouts });

@@ -24,7 +24,7 @@ export interface ServerGroup {
   host?: string;
   ports: Array<number | Array<number>>;
   transports?: Array<Transport>;
-  protocols: Array<HttpProtocol>;
+  protocols: Array<Protocol>;
   tls?: boolean;
   domains?: Array<string>;
   application?: boolean;
@@ -99,8 +99,8 @@ export interface WorkersConfig {
 }
 
 export interface CacheConfig {
-  size: string;
-  maxFileSize: string;
+  size?: string;
+  maxFileSize?: string;
   avoid?: Array<string>;
 }
 

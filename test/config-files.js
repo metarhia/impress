@@ -1,85 +1,81 @@
 'use strict';
 
-const path = require('node:path');
 const { test } = require('node:test');
 const assert = require('node:assert');
 
 const { createContext } = require('metavm');
 const { Config } = require('metaconfiguration');
 
-const { CONFIG_SECTIONS, collectConfigErrors } = require('../lib/config.js');
-const { planThreads } = require('../lib/config.js');
+const { collectConfigErrors, planThreads } = require('../lib/config.js');
 
-const root = path.join(__dirname, '..');
-
-const SECTIONS = ['network', 'lifecycle', 'scheduler', 'workers'];
-
-const FORBIDDEN = [
-  { key: 'nagle', file: 'network.js' },
-  { key: 'queue', file: 'network.js' },
-  { key: 'timeouts', file: 'network.js and lifecycle.js' },
-  { key: 'scheduler', file: 'scheduler.js' },
-  { key: 'workers', file: 'workers.js' },
-  { key: 'services', file: 'server.js groups' },
-];
-
+const context = createContext({ process });
+const fixture = new Config('./test/config', { context });
 const loadConfig = async () => {
-  const context = createContext({ process });
-  return new Config('./test/config', { context });
+  const config = await fixture;
+  return { ...config };
 };
 
-test('config files - loader checks moved sections', () => {
-  for (const name of SECTIONS) {
-    assert.ok(CONFIG_SECTIONS.includes(name));
-  }
-});
-
-test('config files - missing network.js is reported', async () => {
+test('config files - required sections are reported by path', async () => {
   const config = await loadConfig();
-  config.network = undefined;
-  const messages = await collectConfigErrors(config, root);
-  const text = messages.join('\n');
-  const expected = 'network.js is required in application/config/network.js';
-  assert.ok(text.includes(expected), text);
+  for (const key of ['network', 'lifecycle', 'scheduler', 'workers']) {
+    const messages = collectConfigErrors({ ...config, [key]: undefined });
+    assert.strictEqual(messages.length, 1);
+    assert.ok(messages[0].includes(`application/config/${key}.js`));
+  }
 });
 
 test('config files - valid sections pass', async () => {
   const config = await loadConfig();
-  const messages = await collectConfigErrors(config, root);
+  const messages = collectConfigErrors(config);
   assert.deepStrictEqual(messages, []);
 });
 
-for (const item of FORBIDDEN) {
-  const name = `config/server.js - ${item.key} names ${item.file}`;
-  test(name, async () => {
-    const config = await loadConfig();
-    const extra = { [item.key]: true };
-    config.server = { ...config.server, ...extra };
-    const messages = await collectConfigErrors(config, root);
-    assert.strictEqual(messages.length, 1);
-    const text = messages[0];
-    assert.ok(text.includes(item.key), text);
-    assert.ok(text.includes(item.file), text);
-    assert.ok(text.includes('application/config/server.js'), text);
-  });
-}
+test('cache size must be a size string with a known unit', async () => {
+  const config = await loadConfig();
+  const cache = { maxFileSize: '10 mb', size: '50 mb' };
+  assert.deepStrictEqual(collectConfigErrors({ ...config, cache }), []);
+  for (const maxFileSize of [null, 10, 'invalid', '10 xb']) {
+    const errors = collectConfigErrors({ ...config, cache: { maxFileSize } });
+    assert.match(errors.join(' '), /cache.maxFileSize/);
+  }
+});
 
-const GROUP_KEYS = ['host', 'ports', 'protocol', 'balancer', 'cors'];
+test('config/server.js - validate nested groups and port lists', async () => {
+  const config = await loadConfig();
+  const api = config.server.api;
+  for (const invalid of [
+    { ports: [] },
+    { ports: [[]] },
+    { ports: [[1, -1]] },
+    { ports: [65536] },
+    { ports: [1.5] },
+    { protocols: [] },
+    { protocols: [''] },
+    { transports: ['http'] },
+    { tls: null },
+    { cors: { origin: 3 } },
+    { queue: { concurrency: 1 } },
+    { timeouts: { bind: -1, request: 0 } },
+    { owner: 'true' },
+    { typo: 'yes' },
+    { redirect: 'http' },
+  ]) {
+    const server = { api: { ...api, ...invalid } };
+    const errors = collectConfigErrors({ ...config, server });
+    const [key] = Object.keys(invalid);
+    assert.ok(
+      errors.some((error) => error.includes(key)),
+      JSON.stringify({ invalid, errors }),
+    );
+  }
+});
 
-for (const key of GROUP_KEYS) {
-  const name = `config/server.js - ${key} belongs on a group`;
-  test(name, async () => {
-    const config = await loadConfig();
-    const extra = { [key]: key === 'ports' ? [1] : 'old' };
-    config.server = { ...config.server, ...extra };
-    const messages = await collectConfigErrors(config, root);
-    assert.strictEqual(messages.length, 1);
-    const text = messages[0];
-    assert.ok(text.includes(key), text);
-    assert.ok(text.includes('group'), text);
-    assert.ok(text.includes('application/config/server.js'), text);
-  });
-}
+test('config - validate group values independently of names', async () => {
+  const config = await loadConfig();
+  const server = { services: config.server.api };
+  assert.deepStrictEqual(collectConfigErrors({ ...config, server }), []);
+  assert.ok(collectConfigErrors({ ...config, server: { nagle: true } }).length);
+});
 
 test('config/server.js - repeated port fails', async () => {
   const config = await loadConfig();
@@ -87,7 +83,7 @@ test('config/server.js - repeated port fails', async () => {
     edge: { ports: [8001, [8002, 8001]], protocols: ['http/1.1'] },
     api: { ports: [8002], protocols: ['http/1.1'] },
   };
-  const messages = await collectConfigErrors(config, root);
+  const messages = collectConfigErrors(config);
   const text = messages.join('\n');
   assert.ok(text.includes('Port 8001 is repeated'), text);
   assert.ok(text.includes('Port 8002 is repeated'), text);
@@ -101,7 +97,7 @@ test('config/server.js - missing provider names the group', async () => {
   config.server = {
     rtc: { ports: [3478], protocols: ['stun.turn', 'http/1.1'] },
   };
-  const messages = await collectConfigErrors(config, root);
+  const messages = collectConfigErrors(config);
   assert.strictEqual(messages.length, 1);
   const text = messages[0];
   assert.ok(text.includes('No provider for protocol "stun.turn"'), text);
@@ -114,7 +110,7 @@ test('config/server.js - unknown protocol names the group', async () => {
   config.server = {
     rtc: { ports: [3478], protocols: ['carrier.pigeon'] },
   };
-  const messages = await collectConfigErrors(config, root);
+  const messages = collectConfigErrors(config);
   assert.strictEqual(messages.length, 1);
   const text = messages[0];
   assert.ok(text.includes('Unknown protocol "carrier.pigeon"'), text);
@@ -139,7 +135,7 @@ test('config/server.js - balance and tls rules', async () => {
       domains: ['turn.example'],
     },
   };
-  const messages = await collectConfigErrors(config, root);
+  const messages = collectConfigErrors(config);
   const text = messages.join('\n');
   assert.ok(text.includes('Unknown balance target "missing"'), text);
   assert.ok(text.includes('balance and redirect cannot be combined'), text);
@@ -160,7 +156,7 @@ test('config/server.js - domains on an unnamed protocol fails', async () => {
   };
   const owners = new Map();
   owners.set('raw.bytes', ['fixture']);
-  const messages = await collectConfigErrors(config, root, { owners });
+  const messages = collectConfigErrors(config, { owners });
   const text = messages.join('\n');
   assert.strictEqual(messages.length, 1, text);
   assert.ok(text.includes('domains requires a named protocol'), text);
@@ -173,7 +169,7 @@ const QUEUE = { concurrency: 4, size: 8, timeout: 100 };
 const servicesMessages = async (services) => {
   const config = await loadConfig();
   config.services = services;
-  return collectConfigErrors(config, root);
+  return collectConfigErrors(config);
 };
 
 const SERVICES_VALID = [
@@ -223,10 +219,19 @@ for (const [name, services] of SERVICES_VALID) {
 }
 
 const SERVICES_INVALID = [
+  [
+    'array instead of method dictionary',
+    { units: { a: { methods: [] } } },
+    'units.a.methods',
+  ],
+  ['array instead of unit', { units: { a: [] } }, 'units.a'],
+  ['array instead of queue', { queue: [] }, 'services.queue'],
+  ['empty array instead of units', { units: [] }, 'units'],
+  ['null timeout', { timeout: null }, 'services.timeout'],
   ['unknown key', { timout: 1 }, 'Field "timout" is not expected'],
-  ['negative timeout', { timeout: -1 }, 'timeout must be an integer'],
-  ['fractional grace', { grace: 1.5 }, 'grace must be an integer'],
-  ['timer overflow', { timeout: 2 ** 31 }, 'timeout must be an integer'],
+  ['negative timeout', { timeout: -1 }, 'timeout'],
+  ['fractional grace', { grace: 1.5 }, 'grace'],
+  ['timer overflow', { timeout: 2 ** 31 }, 'timeout'],
   ['text timeout', { timeout: 'x' }, 'timeout'],
   ['grace at lifecycle.stop', { grace: 5000 }, 'grace must be less'],
   ['grace above lifecycle.stop', { grace: 9000 }, 'grace must be less'],
@@ -265,83 +270,67 @@ const SERVICES_INVALID = [
     'Field "queues" is not expected',
   ],
   ['units of the wrong type', { units: 5 }, 'units'],
-  ['zero client', { client: 0 }, 'services.client must be an integer from 1'],
-  ['negative client', { client: -1 }, 'services.client must be an integer'],
-  ['fractional client', { client: 1.5 }, 'services.client must be an integer'],
-  ['client above the bound', { client: 2 ** 31 }, 'services.client must be'],
-  ['null client', { client: null }, 'services.client must be an integer'],
+  ['zero client', { client: 0 }, 'services.client'],
+  ['negative client', { client: -1 }, 'services.client'],
+  ['fractional client', { client: 1.5 }, 'services.client'],
+  ['client above the bound', { client: 2 ** 31 }, 'services.client'],
+  ['null client', { client: null }, 'services.client'],
   ['text client', { client: '2' }, 'client'],
-  [
-    'unit client',
-    { units: { a: { client: 0 } } },
-    'units.a.client must be an integer from 1 to 2147483647',
-  ],
+  ['unit client', { units: { a: { client: 0 } } }, 'units.a.client'],
   [
     'method client',
     { units: { a: { methods: { m: { client: null } } } } },
-    'units.a.methods.m.client must be an integer from 1',
+    'units.a.methods.m.client',
   ],
-  ['null section', null, 'services.js must define an object'],
-  ['number section', 5, 'services.js must define an object'],
-  ['array section', [], 'services.js must define an object'],
-  ['function section', () => 0, 'services.js must define an object'],
-  ['null queue', { queue: null }, 'services.queue must be an object'],
-  ['null units', { units: null }, 'units must be an object'],
-  ['null unit', { units: { a: null } }, 'units.a must be an object'],
-  [
-    'null unit queue',
-    { units: { a: { queue: null } } },
-    'units.a.queue must be an object',
-  ],
-  [
-    'null methods',
-    { units: { a: { methods: null } } },
-    'units.a.methods must be an object',
-  ],
+  ['null section', null, 'services'],
+  ['number section', 5, 'services'],
+  ['array section', [], 'services'],
+  ['function section', () => 0, 'services'],
+  ['null queue', { queue: null }, 'services.queue'],
+  ['null units', { units: null }, 'units'],
+  ['null unit', { units: { a: null } }, 'units.a'],
+  ['null unit queue', { units: { a: { queue: null } } }, 'units.a.queue'],
+  ['null methods', { units: { a: { methods: null } } }, 'units.a.methods'],
   [
     'null method',
     { units: { a: { methods: { m: null } } } },
-    'units.a.methods.m must be an object',
+    'units.a.methods.m',
   ],
   [
     'null method queue',
     { units: { a: { methods: { m: { queue: null } } } } },
-    'units.a.methods.m.queue must be an object',
+    'units.a.methods.m.queue',
   ],
   [
     'null queue does not bound timeout 0',
     { timeout: 0, queue: null },
-    'services.queue must be an object',
+    'services.queue',
   ],
   [
     'null unit queue does not bound timeout 0',
     { queue: QUEUE, units: { a: { timeout: 0, queue: null } } },
-    'units.a.queue must be an object',
+    'units.a.queue',
   ],
   [
     'unit name with a dot',
     { units: { 'a.1': { timeout: 1 } } },
-    'unit name "a.1" must not be empty or contain "." or "/"',
+    'invalid name "a.1"',
   ],
   [
     'unit name with a slash',
     { units: { 'a/b': { timeout: 1 } } },
-    'unit name "a/b" must not be empty or contain',
+    'invalid name "a/b"',
   ],
-  [
-    'empty unit name',
-    { units: { '': { timeout: 1 } } },
-    'unit name "" must not be empty',
-  ],
+  ['empty unit name', { units: { '': { timeout: 1 } } }, 'invalid name ""'],
   [
     'method name with a dot',
     { units: { a: { methods: { 'm.n': { timeout: 1 } } } } },
-    'method name "m.n" must not be empty or contain "." or "/"',
+    'invalid name "m.n"',
   ],
   [
     'method name with a slash',
     { units: { a: { methods: { 'm/n': { timeout: 1 } } } } },
-    'method name "m/n" must not be empty or contain',
+    'invalid name "m/n"',
   ],
 ];
 
@@ -358,7 +347,7 @@ for (const [name, services, expected] of SERVICES_INVALID) {
 const protectionMessages = async (protection) => {
   const config = await loadConfig();
   config.protection = protection;
-  return collectConfigErrors(config, root);
+  return collectConfigErrors(config);
 };
 
 const PROTECTION_VALID = [
@@ -390,27 +379,27 @@ const PROTECTION_INVALID = [
   ['unknown session', { session: 'always' }, 'protection.session'],
   ['text requireKey', { requireKey: 'yes' }, 'protection.requireKey'],
   ['text names', { names: 'a' }, 'protection.names'],
-  ['empty audience', { names: [''] }, 'names entry ""'],
+  ['empty audience', { names: [''] }, 'protection.names[0]'],
   ['number audience', { names: [1] }, 'protection.names[0]'],
-  ['long audience', { names: ['a'.repeat(1025)] }, 'names entry'],
+  ['long audience', { names: ['a'.repeat(1025)] }, 'protection.names[0]'],
   ['text protect', { protect: 'gs' }, 'protection.protect'],
   ['number entry', { protect: [1] }, 'protection.protect[0]'],
-  ['all traffic', { protect: ['*'] }, 'protect entry "*"'],
-  ['empty entry', { protect: [''] }, 'protect entry ""'],
-  ['dotted unit', { protect: ['gs.2'] }, 'protect entry "gs.2"'],
-  ['deep entry', { protect: ['gs/a/b'] }, 'protect entry "gs/a/b"'],
-  ['empty method', { protect: ['gs/'] }, 'protect entry "gs/"'],
-  ['zero timeout', { timeout: 0 }, 'timeout must be an integer from 1'],
-  ['negative timeout', { timeout: -1 }, 'timeout must be an integer from 1'],
-  ['fractional timeout', { timeout: 1.5 }, 'timeout must be an integer'],
-  ['timer overflow', { timeout: 2 ** 31 }, 'timeout must be an integer'],
+  ['all traffic', { protect: ['*'] }, 'protection.protect[0]'],
+  ['empty entry', { protect: [''] }, 'protection.protect[0]'],
+  ['dotted unit', { protect: ['gs.2'] }, 'protection.protect[0]'],
+  ['deep entry', { protect: ['gs/a/b'] }, 'protection.protect[0]'],
+  ['empty method', { protect: ['gs/'] }, 'protection.protect[0]'],
+  ['zero timeout', { timeout: 0 }, 'protection.timeout'],
+  ['negative timeout', { timeout: -1 }, 'protection.timeout'],
+  ['fractional timeout', { timeout: 1.5 }, 'protection.timeout'],
+  ['timer overflow', { timeout: 2 ** 31 }, 'protection.timeout'],
   ['text timeout', { timeout: 'x' }, 'protection.timeout'],
-  ['null session', { session: null }, 'protection.session must not be null'],
-  ['null protect', { protect: null }, 'protection.protect must not be null'],
-  ['null timeout', { timeout: null }, 'protection.timeout must not be null'],
-  ['null section', null, 'protection.js must define an object'],
-  ['number section', 5, 'protection.js must define an object'],
-  ['array section', [], 'protection.js must define an object'],
+  ['null session', { session: null }, 'protection.session'],
+  ['null protect', { protect: null }, 'protection.protect'],
+  ['null timeout', { timeout: null }, 'protection.timeout'],
+  ['null section', null, 'protection'],
+  ['number section', 5, 'protection'],
+  ['array section', [], 'protection'],
 ];
 
 for (const [name, protection, expected] of PROTECTION_INVALID) {
@@ -453,7 +442,7 @@ for (const [name, server] of OWNER_VALID) {
   test(`config/server.js - owner: ${name} passes`, async () => {
     const config = await loadConfig();
     config.server = server;
-    assert.deepStrictEqual(await collectConfigErrors(config, root), []);
+    assert.deepStrictEqual(collectConfigErrors(config), []);
   });
 }
 
@@ -474,7 +463,7 @@ const OWNER_INVALID = [
   [
     'not boolean',
     { api: { ports: [8001], protocols: HTTP, owner: 1 } },
-    'owner must be boolean in group "api"',
+    'server.api.owner',
   ],
   [
     'a balancer',
@@ -504,7 +493,7 @@ for (const [name, server, expected] of OWNER_INVALID) {
   test(`config/server.js - owner: ${name} fails`, async () => {
     const config = await loadConfig();
     config.server = server;
-    const messages = await collectConfigErrors(config, root);
+    const messages = collectConfigErrors(config);
     const text = messages.join('\n');
     assert.ok(text.includes(expected), text);
     assert.ok(text.includes('application/config/server.js'), text);

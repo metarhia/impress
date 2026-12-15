@@ -8,7 +8,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
-const { readFixture, toSection } = require('./section.js');
+const { readFixture, toSection } = require('./helpers/section.js');
 
 const ROOT = path.join(__dirname, '..');
 const IMPRESS = path.join(ROOT, 'impress.js');

@@ -14,7 +14,7 @@ const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 
 const { planThreads } = require('../lib/config.js');
-const { readFixture, toSection } = require('./section.js');
+const { readFixture, toSection } = require('./helpers/section.js');
 
 const impress = path.join(__dirname, '..', 'impress.js');
 const SHARED = ['scale', 'network', 'lifecycle', 'scheduler', 'sessions'];

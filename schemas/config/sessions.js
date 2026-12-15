@@ -1,4 +1,8 @@
-({
+'use strict';
+
+const { record } = require('../fields.js');
+
+module.exports = record({
   sid: 'string',
   characters: 'string',
   length: 'number',

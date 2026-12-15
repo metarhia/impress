@@ -4,8 +4,8 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const { Metacom } = require('metacom');
-const { toSection } = require('./section.js');
-const { sleep, result, withApp } = require('./services-harness.js');
+const { toSection } = require('./helpers/section.js');
+const { sleep, result, withApp } = require('./helpers/services-harness.js');
 
 const BIG = { concurrency: 8, size: 8, timeout: 500 };
 
@@ -103,15 +103,15 @@ test('clients app - a cancel frees the slot for the same client', async () => {
   }, servicesFile(limits));
 });
 
-test('clients app - a 408 frees the slot, the handler runs on', async () => {
+test('a 408 retains the client slot while the handler runs', async () => {
   const limits = { units: { svc: { methods: { ignore: { client: 1 } } } } };
   await withApp(async (port) => {
     const a = await connect(port);
     try {
-      await assert.rejects(a.api.svc.ignore({ ms: 3000 }), { code: 408 });
-      await assert.rejects(a.api.svc.ignore({ ms: 3000 }), { code: 408 });
+      await assert.rejects(a.api.svc.ignore({ ms: 1500 }), { code: 408 });
+      await assert.rejects(a.api.svc.ignore({ ms: 1 }), { code: 429 });
       const state = (await result(port, 'svc/state')).result;
-      assert.strictEqual(state.ignoring, 2);
+      assert.strictEqual(state.ignoring, 1);
     } finally {
       a.close();
     }

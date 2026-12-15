@@ -9,6 +9,7 @@ const thread = { application: true };
 wt.workerData = { id: 1, kind: 'server', root: cwd, path: cwd, thread };
 
 const application = require('../lib/application.js');
+const { metarhia } = require('../lib/deps.js');
 const { readProtection, checkGivenIdentity } = require('../lib/protection.js');
 const { createServerPolicy } = require('../lib/protection.js');
 
@@ -23,8 +24,22 @@ const prepare = () => {
   application.finalization = false;
   application.server = null;
   application.protection = null;
-  application.units.clear();
+  application.services.units.clear();
 };
+
+test('startup refuses an incompatible application Metacom', async () => {
+  prepare();
+  const { metacom } = metarhia;
+  const { Context } = metacom;
+  try {
+    metacom.Context = class {};
+    await assert.rejects(application.start(), /endpoint sessions/);
+    assert.strictEqual(application.listener, null);
+    assert.strictEqual(application.server, null);
+  } finally {
+    metacom.Context = Context;
+  }
+});
 
 // Records what the keys of this process sign
 const spySign = () => {

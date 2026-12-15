@@ -58,7 +58,7 @@ declare global {
   namespace config {
     const log: LogConfig;
     const scale: ScaleConfig;
-    const server: ServerConfig;
+    const server: ServerConfig | undefined;
     const network: NetworkConfig;
     const lifecycle: LifecycleConfig;
     const scheduler: SchedulerConfig;
@@ -66,7 +66,7 @@ declare global {
     const sessions: SessionsConfig;
     const services: ServicesConfig | undefined;
     const protection: ProtectionConfig | undefined;
-    const cache: CacheConfig;
+    const cache: CacheConfig | undefined;
   }
 
   namespace metarhia {

@@ -1,42 +1,15 @@
-({
-  timeout: '?number',
-  client: '?number',
-  grace: '?number',
-  queue: {
-    type: 'schema',
-    required: false,
-    schema: { concurrency: 'number', size: 'number', timeout: 'number' },
-  },
-  units: {
-    object: {
-      string: {
-        timeout: '?number',
-        client: '?number',
-        queue: {
-          type: 'schema',
-          required: false,
-          schema: { concurrency: 'number', size: 'number', timeout: 'number' },
-        },
-        methods: {
-          object: {
-            string: {
-              timeout: '?number',
-              client: '?number',
-              queue: {
-                type: 'schema',
-                required: false,
-                schema: {
-                  concurrency: 'number',
-                  size: 'number',
-                  timeout: 'number',
-                },
-              },
-            },
-          },
-          required: false,
-        },
-      },
-    },
-    required: false,
-  },
-});
+'use strict';
+
+const {
+  record,
+  dictionary,
+  duration,
+  positive,
+  queue,
+} = require('../fields.js');
+
+const limits = { 'timeout?': duration, 'client?': positive, 'queue?': queue };
+const methods = dictionary(record(limits));
+const units = dictionary(record({ ...limits, 'methods?': methods }));
+
+module.exports = record({ ...limits, 'grace?': duration, 'units?': units });

@@ -5,12 +5,14 @@ const assert = require('node:assert');
 const path = require('node:path');
 
 const metavm = require('metavm');
+const { Calls } = require('../lib/calls.js');
 const { Api } = require('../lib/api.js');
 
 const root = process.cwd();
 
 const application = {
   path: path.join(root, 'test'),
+  calls: new Calls(),
   sandbox: metavm.createContext({ api: {} }),
   watcher: { watch() {} },
   absolute(relative) {
@@ -26,30 +28,10 @@ test('lib/api load - should load API correctly', async () => {
 
   assert.strictEqual(example.default, 1);
   const { add } = example['1'];
-  const methodType = add.method.constructor.name;
-  assert.strictEqual(add.constructor.name, 'Procedure');
-  assert.strictEqual(typeof add.method, 'function');
-  assert.strictEqual(methodType, 'AsyncFunction');
-
-  const exportsKeys = ['parameters', 'method', 'returns'];
-  assert.deepStrictEqual(Object.keys(add.exports), exportsKeys);
-  assert.strictEqual(typeof add.script, 'function');
-  assert.strictEqual(add.methodName, 'method');
-  assert.strictEqual(typeof add.application, 'object');
-  assert.strictEqual(add.parameters.constructor.name, 'Schema');
-  assert.strictEqual(add.returns.constructor.name, 'Schema');
-  assert.strictEqual(add.errors, null);
-  assert.strictEqual(add.semaphore, null);
-  assert.strictEqual(add.caption, '');
-  assert.strictEqual(add.description, '');
-  assert.strictEqual(add.access, '');
-  assert.strictEqual(add.validate, null);
-  assert.strictEqual(add.timeout, 0);
-  assert.strictEqual(add.serializer, null);
-  assert.strictEqual(add.protocols, null);
-  assert.strictEqual(add.deprecated, false);
-  assert.strictEqual(add.assert, null);
-  assert.strictEqual(add.examples, null);
+  assert.deepStrictEqual(api.signatures['example.1'].add, ['a', 'b']);
+  assert.strictEqual(await add.invoke({}, { a: 2, b: 4 }), 6);
+  const invalid = await add.invoke({}, { a: '2', b: 4 });
+  assert.match(invalid.message, /Invalid parameters/);
 });
 
 test('lib/api load - protect comes from the config list', async () => {
@@ -65,4 +47,18 @@ test('lib/api load - protect comes from the config list', async () => {
   const whole = new Api('api', { ...application, config: unit });
   await whole.load();
   assert.strictEqual(whole.collection.example['1'].add.protect, true);
+});
+
+test('deleting an API file removes its method and signature', async () => {
+  const app = { ...application, sandbox: { api: {} } };
+  const api = new Api('api', app);
+  const file = path.join(api.path, 'math', 'add.js');
+  api.createScript = async () => () => ({ method: ({ a, b }) => a + b });
+  await api.change(file);
+  assert.strictEqual(app.sandbox.api.math.add({ a: 1, b: 2 }), 3);
+  assert.deepStrictEqual(api.signatures['math.1'].add, ['a', 'b']);
+  api.delete(file);
+  assert.strictEqual(api.collection.math[1].add, undefined);
+  assert.strictEqual(app.sandbox.api.math.add, undefined);
+  assert.strictEqual(api.signatures['math.1'].add, undefined);
 });

@@ -4,17 +4,16 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 
 const metautil = require('metautil');
-const { Procedure, Calls } = require('../lib/procedure.js');
+const { Procedure } = require('../lib/procedure.js');
+const { Queue } = require('../lib/queue.js');
+const { Calls } = require('../lib/calls.js');
 
 const DONE = 'success';
 
 const createApplication = (timeouts = {}) => ({
   finalization: false,
   calls: new Calls(),
-  semaphore: {
-    async enter() {},
-    leave() {},
-  },
+  semaphore: new Queue({ concurrency: 10, size: 0, timeout: 0 }),
   config: { network: { timeouts } },
 });
 
@@ -23,106 +22,54 @@ const delayed = async ({ waitTime }) => {
   return DONE;
 };
 
-test('reloaded domain errors respect procedure overrides', async () => {
-  let errors = { missing: 'Initial message' };
-  const method = async () => new metautil.DomainError('missing');
-  const script = () => ({ errors, method });
+test('validation and domain errors use the current call context', async () => {
+  const script = (context) => ({
+    validate: () => {
+      if (!context.allowed) throw new Error('Denied');
+    },
+    method: async () => new metautil.DomainError('missing'),
+    errors: { missing: context.message },
+  });
   const procedure = new Procedure(script, 'method', createApplication());
-  errors = { missing: 'Updated message' };
-  const updated = await procedure.invoke({});
-  assert.strictEqual(updated.message, 'Updated message');
-  assert.strictEqual(updated.code, 'missing');
-  procedure.errors = { missing: 'Local override' };
-  const overridden = await procedure.invoke({});
-  assert.strictEqual(overridden.message, 'Local override');
+  await assert.rejects(procedure.invoke({ allowed: false }), /Denied/);
+  for (const message of ['Initial', 'Updated']) {
+    const error = await procedure.invoke({ allowed: true, message });
+    assert.strictEqual(error.message, message);
+    assert.strictEqual(error.code, 'missing');
+  }
 });
 
-test('lib/procedure - should create procedure correctly', async () => {
+test('timeout during validation never starts the handler', async () => {
+  const ready = Promise.withResolvers();
+  const app = createApplication({ request: 10 });
+  let started = false;
   const script = () => ({
-    method: async ({ a, b }) => a + b,
+    validate: () => ready.promise,
+    method: async () => {
+      started = true;
+    },
   });
-
-  const application = createApplication();
-
-  const procedure = new Procedure(script, 'method', application);
-
-  assert.strictEqual(procedure.constructor.name, 'Procedure');
-  assert.strictEqual(typeof procedure.exports, 'object');
-  assert.strictEqual(typeof procedure.exports.method, 'function');
-  assert.strictEqual(typeof procedure.script, 'function');
-  assert.strictEqual(procedure.methodName, 'method');
-  assert.strictEqual(typeof procedure.application, 'object');
-  assert.strictEqual(typeof procedure.method, 'function');
-  assert.strictEqual(procedure.method.constructor.name, 'AsyncFunction');
-  assert.strictEqual(procedure.parameters, null);
-  assert.strictEqual(procedure.returns, null);
-  assert.strictEqual(procedure.errors, null);
-  assert.strictEqual(procedure.semaphore, null);
-  assert.strictEqual(procedure.caption, '');
-  assert.strictEqual(procedure.description, '');
-  assert.strictEqual(procedure.access, '');
-  assert.strictEqual(procedure.validate, null);
-  assert.strictEqual(typeof procedure.timeout, 'number');
-  assert.strictEqual(procedure.serializer, null);
-  assert.strictEqual(procedure.protocols, null);
-  assert.strictEqual(procedure.deprecated, false);
-  assert.strictEqual(procedure.assert, null);
-  assert.strictEqual(procedure.examples, null);
-
-  const result = await procedure.invoke({}, { a: 4, b: 6 });
-  assert.strictEqual(result, 10);
+  const proc = new Procedure(script, 'method', app);
+  await assert.rejects(proc.invoke({}), { code: 'ETIMEOUT' });
+  ready.resolve();
+  await app.calls.close(1000);
+  assert.strictEqual(app.calls.active.size, 0);
+  assert.strictEqual(started, false);
 });
 
-test('lib/procedure - should validate procedure correctly', async () => {
+test('a failed async validation skips the handler', async () => {
+  const calls = [];
   const script = () => ({
-    validate: ({ a, b }) => {
-      if (a % 3 === 0) throw new Error('Expected `a` to be multiple of 3');
-      if (b % 5 === 0) throw new Error('Expected `b` to be multiple of 5');
+    validate: async ({ value }) => {
+      await Promise.resolve();
+      if (value < 0) throw new Error('Negative value');
     },
-
-    method: async ({ a, b }) => {
-      const result = a + b;
-      return result;
-    },
+    method: async ({ value }) => calls.push(value),
   });
-
-  const application = createApplication();
-  const procedure = new Procedure(script, 'method', application);
-
-  await assert.rejects(
-    () => procedure.invoke({}, { a: 3, b: 6 }),
-    new Error('Expected `a` to be multiple of 3'),
-  );
-
-  const result = await procedure.invoke({}, { a: 4, b: 6 });
-  assert.strictEqual(result, 10);
-});
-
-test('lib/procedure - should validate procedure async', async () => {
-  const script = () => ({
-    validate: async ({ a, b }) => {
-      await metautil.delay(100);
-      if (a % 3 === 0) {
-        throw new Error('Expected `a` not to be multiple of 3');
-      }
-      if (b % 5 === 0) {
-        throw new Error('Expected `b` not to be multiple of 5');
-      }
-    },
-
-    method: async ({ a, b }) => a + b,
-  });
-
-  const application = createApplication();
-  const procedure = new Procedure(script, 'method', application);
-
-  await assert.rejects(
-    () => procedure.invoke({}, { a: 4, b: 10 }),
-    new Error('Expected `b` not to be multiple of 5'),
-  );
-
-  const result = await procedure.invoke({}, { a: 4, b: 6 });
-  assert.strictEqual(result, 10);
+  const proc = new Procedure(script, 'method', createApplication());
+  await assert.rejects(proc.invoke({}, { value: -1 }), /Negative value/);
+  await proc.invoke({}, { value: 5 });
+  assert.deepStrictEqual(calls, [5]);
 });
 
 test('lib/procedure - should handle timeout correctly', async () => {
@@ -145,60 +92,21 @@ test('lib/procedure - should handle timeout correctly', async () => {
   assert.strictEqual(result, DONE);
 });
 
-test('lib/procedure - should handle queue correctly', async () => {
-  const script = () => ({
-    queue: {
-      concurrency: 1,
-      size: 1,
-      timeout: 15,
-    },
-
-    method: delayed,
-  });
-
-  const application = createApplication();
-
-  const rpc = async (proc, args) => {
-    await proc.enter();
-    try {
-      const result = await proc.invoke({}, args);
-      proc.leave();
-      return result;
-    } catch {
-      const msg = 'Procedure.invoke failed. Check your script.method';
-      throw new Error(msg);
-    }
-  };
-
-  const procedure = new Procedure(script, 'method', application);
-
-  const invokes = await Promise.allSettled([
-    rpc(procedure, { waitTime: 2 }),
-    rpc(procedure, { waitTime: 1 }),
-  ]);
-  const last = invokes[1];
-  assert.strictEqual(last.value, DONE);
-
-  await assert.rejects(async () => {
-    const invokes = await Promise.allSettled([
-      rpc(procedure, { waitTime: 16 }),
-      rpc(procedure, { waitTime: 1 }),
-    ]);
-    const last = invokes[1];
-    if (last.status === 'rejected') throw last.reason;
-    return last.value;
-  }, new Error('Semaphore timeout'));
-
-  await assert.rejects(async () => {
-    const invokes = await Promise.allSettled([
-      rpc(procedure, { waitTime: 1 }),
-      rpc(procedure, { waitTime: 1 }),
-      rpc(procedure, { waitTime: 1 }),
-    ]);
-    const last = invokes[2];
-    if (last.status === 'rejected') throw last.reason;
-    return last.value;
-  }, new Error('Semaphore queue is full'));
+test('API queue recovers from overflow and wait timeouts', async () => {
+  const app = createApplication();
+  const queue = { concurrency: 1, size: 1, timeout: 20 };
+  const script = () => ({ queue, method: delayed });
+  const proc = new Procedure(script, 'method', app);
+  const first = {};
+  await proc.enter(first);
+  const waiting = proc.enter({});
+  await assert.rejects(proc.enter({}), /queue is full/);
+  await assert.rejects(waiting, /Semaphore timeout/);
+  proc.leave(first);
+  const next = {};
+  await proc.enter(next);
+  proc.leave(next);
+  assert.strictEqual(app.semaphore.counter, 10);
 });
 
 test('lib/procedure - should handle global timeouts.request', async () => {

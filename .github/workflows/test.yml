@@ -26,5 +26,6 @@ jobs:
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-node-
-      - run: npm ci
+      # Temporary while Metacom comes from the xxii-unified branch.
+      - run: npm ci --allow-git=root
       - run: npm test

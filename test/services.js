@@ -5,50 +5,33 @@ const assert = require('node:assert');
 const wt = require('node:worker_threads');
 const v8 = require('node:v8');
 const vm = require('node:vm');
-const cwd = process.cwd();
+const {
+  application,
+  prepare,
+  queue,
+  callMethod,
+  waitFor,
+  aborted,
+} = require('./helpers/services.js');
 
-const thread = { application: true };
-wt.workerData = { id: 1, kind: 'server', root: cwd, path: cwd, thread };
-
-const { Semaphore, delay } = require('metautil');
-const application = require('../lib/application.js');
-const { Procedure, ServiceProcedure, Calls } = require('../lib/procedure.js');
-
-const queue = { concurrency: 10, size: 10, timeout: 100 };
-
-const prepare = (services = undefined, request = 1000) => {
-  const timeouts = { request };
-  application.config = { network: { timeouts, queue }, services };
-  application.semaphore = new Semaphore(queue);
-  application.finalization = false;
-  application.units.clear();
-  application.queues.clear();
-};
-
-const callMethod = async (unit, name, args = {}, context = {}) => {
-  const proc = application.getMethod(unit, '*', name);
-  if (!proc) return null;
-  await proc.enter();
-  try {
-    return await proc.invoke(context, args);
-  } finally {
-    proc.leave();
-  }
-};
+const { delay } = require('metautil');
+const { Queue } = require('../lib/queue.js');
+const { Procedure, ServiceProcedure } = require('../lib/procedure.js');
+const { Calls } = require('../lib/calls.js');
 
 test('services - register, call, introspect and remove', async () => {
   prepare();
   const add = async ({ a, b }) => a + b;
   const unregister = application.register('math', { add });
   assert.strictEqual(typeof unregister, 'function');
-  assert.strictEqual(await callMethod('math', 'add', { a: 2, b: 3 }), 5);
+  assert.strictEqual(await callMethod('math', 'add', {}, { a: 2, b: 3 }), 5);
   const intro = application.introspect(['math']);
   assert.deepStrictEqual(Object.keys(intro.math), ['add']);
   assert.deepStrictEqual(intro.math.add, ['a', 'b']);
   unregister();
   assert.strictEqual(application.getMethod('math', '*', 'add'), null);
   assert.deepStrictEqual(application.introspect(['math']), {});
-  assert.strictEqual(application.units.size, 0);
+  assert.strictEqual(application.services.units.size, 0);
   unregister();
 });
 
@@ -89,13 +72,15 @@ test('services - invalid registration changes nothing', () => {
   for (const [unit, methods] of bad) {
     assert.throws(() => application.register(unit, methods), TypeError);
   }
-  assert.throws(() => application.register('unit', { good }, { access: '' }));
+  for (const access of ['', 'admin', null]) {
+    assert.throws(() => application.register('unit', { good }, { access }));
+  }
   assert.throws(() => application.register('unit', { good }, { access: 1 }));
   const typo = { acess: 'session' };
   assert.throws(() => application.register('unit', { good }, typo), TypeError);
   assert.throws(() => application.register('unit', { good }, null), TypeError);
   assert.throws(() => application.register('unit', { good }, 'x'), TypeError);
-  assert.strictEqual(application.units.size, 0);
+  assert.strictEqual(application.services.units.size, 0);
 });
 
 test('services - protect is a boolean option', () => {
@@ -105,7 +90,7 @@ test('services - protect is a boolean option', () => {
     const options = { protect };
     assert.throws(() => application.register('unit', { good }, options));
   }
-  assert.strictEqual(application.units.size, 0);
+  assert.strictEqual(application.services.units.size, 0);
   application.register('plain', { good });
   application.register('shut', { good }, { protect: true });
   application.register('open', { good }, { protect: false });
@@ -165,7 +150,7 @@ test('services - the selection of a removed unit is gone', () => {
   newer();
   assert.strictEqual(application.isProtected('svc/one'), false);
   older();
-  assert.strictEqual(application.units.size, 0);
+  assert.strictEqual(application.services.units.size, 0);
   assert.strictEqual(application.isProtected('svc/one'), false);
 });
 
@@ -187,7 +172,7 @@ test('services - removal is identity checked', async () => {
   removeSecond();
   assert.strictEqual(await callMethod('svc', 'name'), 'first');
   removeAgain();
-  assert.strictEqual(application.units.size, 0);
+  assert.strictEqual(application.services.units.size, 0);
 });
 
 test('services - registered method shadows an API file method', async () => {
@@ -220,7 +205,7 @@ test('services - registration is refused while finalizing', () => {
     code: 503,
   });
   unregister();
-  assert.strictEqual(application.units.size, 0);
+  assert.strictEqual(application.services.units.size, 0);
 });
 
 test('services - register is refused without an application server', () => {
@@ -233,7 +218,7 @@ test('services - register is refused without an application server', () => {
   } finally {
     application.kind = kind;
   }
-  assert.strictEqual(application.units.size, 0);
+  assert.strictEqual(application.services.units.size, 0);
 });
 
 test('services - the sandbox application registers detached', async () => {
@@ -251,21 +236,6 @@ test('services - the sandbox application registers detached', async () => {
   unregister();
   assert.strictEqual(application.getMethod('sand', '*', 'method'), null);
 });
-
-const waitFor = async (check) => {
-  const limit = Date.now() + 2000;
-  while (!check()) {
-    if (Date.now() > limit) throw new Error('waitFor timed out');
-    await delay(2);
-  }
-};
-
-const aborted = (signal) =>
-  new Promise((resolve) => {
-    const onAbort = () => resolve(signal.reason);
-    if (signal.aborted) return void onAbort();
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 
 test('services - timeout aborts the signal with ETIMEOUT', async () => {
   prepare({ timeout: 20, queue });
@@ -319,16 +289,14 @@ test('services - a caller signal reaches the handler', async () => {
   application.register('svc', { method });
   const controller = new AbortController();
   const context = { signal: controller.signal };
-  const call = callMethod('svc', 'method', {}, context);
+  const call = callMethod('svc', 'method', context);
   await delay(5);
   const reason = { code: 'ECANCELED' };
   controller.abort(reason);
   assert.strictEqual(await call, reason);
   const done = new AbortController();
   done.abort(reason);
-  await assert.rejects(
-    callMethod('svc', 'method', {}, { signal: done.signal }),
-  );
+  await assert.rejects(callMethod('svc', 'method', { signal: done.signal }));
 });
 
 test('services - unit and method queues bound concurrency', async () => {
@@ -353,7 +321,7 @@ test('services - unit and method queues bound concurrency', async () => {
   const statuses = results.map((item) => item.status);
   assert.deepStrictEqual(statuses, ['fulfilled', 'fulfilled', 'rejected']);
   assert.strictEqual(peak, 1);
-  assert.strictEqual(application.queues.size, 2);
+  assert.strictEqual(application.services.queues.size, 2);
   assert.strictEqual(application.semaphore.counter, queue.concurrency);
 });
 
@@ -376,7 +344,7 @@ test('services - every registration of a unit shares its queue', async () => {
   assert.strictEqual(await callMethod('shared', 'quick'), 'ok');
 });
 
-const STOPPED = ['clients', 'domain', 'storage', 'lib'];
+const STOPPED = ['listener', 'clients', 'domain', 'storage', 'lib'];
 
 const createClosing = () => {
   const stopped = [];
@@ -385,7 +353,8 @@ const createClosing = () => {
     finalization: false,
     calls: new Calls(),
     config: { lifecycle: { stop: 1000 }, services: { grace: 60 } },
-    semaphore: new Semaphore(queue),
+    semaphore: new Queue(queue),
+    listener: { close: step('listener') },
     servers: [{ close: step('clients') }],
     domain: { stop: step('domain') },
     db: { stop: step('storage') },
@@ -403,11 +372,11 @@ const serviceOf = (closing, handler) => {
 };
 
 const callProc = async (proc, context = {}) => {
-  await proc.enter();
+  await proc.enter(context);
   try {
     return await proc.invoke(context, {});
   } finally {
-    proc.leave();
+    proc.leave(context);
   }
 };
 
@@ -455,7 +424,7 @@ test('shutdown - new calls are refused with 503', async () => {
 
 test('shutdown - a call queued before shutdown does not start', async () => {
   const closing = createClosing();
-  closing.semaphore = new Semaphore({ concurrency: 1, size: 1, timeout: 500 });
+  closing.semaphore = new Queue({ concurrency: 1, size: 1, timeout: 500 });
   const state = track();
   let started = 0;
   const work = async () => {
@@ -536,18 +505,12 @@ test('shutdown - a timed out handler is still waited for', async () => {
 test('shutdown - grace defaults to half of lifecycle.stop', async () => {
   const closing = createClosing();
   closing.config = { lifecycle: { stop: 100 } };
-  const state = track();
-  const proc = serviceOf(closing, async (args, context) => {
-    state.mark();
-    await aborted(context.signal);
-  });
-  const call = callProc(proc);
-  await state.ready();
-  const startedAt = Date.now();
+  let given;
+  closing.calls.close = async (grace) => {
+    given = grace;
+  };
   await closing.shutdown();
-  await call;
-  const elapsed = Date.now() - startedAt;
-  assert.ok(elapsed >= 45 && elapsed < 100, `${elapsed}`);
+  assert.strictEqual(given, 50);
 });
 
 test('shutdown - a call that starts after the abort is refused', async () => {
@@ -562,7 +525,7 @@ test('procedure - API files read context.signal', async () => {
   const app = {
     finalization: false,
     calls,
-    semaphore: new Semaphore(queue),
+    semaphore: new Queue(queue),
     config: { network: { timeouts: { request: 20 } } },
   };
   const script = (context) => ({
@@ -587,7 +550,7 @@ test('procedure - the gate refuses calls while finalizing', async () => {
   const app = {
     finalization: true,
     calls: new Calls(),
-    semaphore: new Semaphore(queue),
+    semaphore: new Queue(queue),
     config: { network: { timeouts: {} } },
   };
   const script = () => ({ method: async () => 1 });
@@ -674,7 +637,7 @@ test('calls - a signal listener left by a handler does not leak', async () => {
   assert.strictEqual(calls.active.size, 0);
 });
 
-test('calls - terminate aborts every running call with 503', async () => {
+test('calls - close aborts every running call with 503', async () => {
   const calls = new Calls();
   const reasons = [];
   const waiting = async (args, context) => {
@@ -685,7 +648,7 @@ test('calls - terminate aborts every running call with 503', async () => {
     const context = {};
     running.push(calls.run(context, 0, () => waiting({}, context)));
   }
-  await calls.terminate();
+  await calls.close();
   await Promise.all(running);
   assert.strictEqual(reasons.length, 3);
   for (const reason of reasons) assert.strictEqual(reason.code, 503);

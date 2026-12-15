@@ -2,62 +2,23 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const wt = require('node:worker_threads');
-const cwd = process.cwd();
-
-const thread = { application: true };
-wt.workerData = { id: 1, kind: 'server', root: cwd, path: cwd, thread };
-
-const { Semaphore, delay } = require('metautil');
-const application = require('../lib/application.js');
-const { Calls } = require('../lib/procedure.js');
-
-const queue = { concurrency: 20, size: 20, timeout: 100 };
-
-const prepare = (services = undefined, request = 1000) => {
-  const timeouts = { request };
-  application.config = { network: { timeouts, queue }, services };
-  application.semaphore = new Semaphore(queue);
-  application.finalization = false;
-  application.calls = new Calls();
-  application.units.clear();
-  application.queues.clear();
-  application.clients.clear();
-};
+const { delay } = require('metautil');
+const {
+  application,
+  prepare,
+  queue,
+  callMethod,
+  waitFor,
+  aborted,
+} = require('./helpers/services.js');
 
 const createClient = () => ({ name: 'client' });
 
-// The sequence Metacom runs for one call
-const callMethod = async (unit, name, context, args = {}) => {
-  const proc = application.getMethod(unit, '*', name);
-  await proc.enter(context);
-  try {
-    return await proc.invoke(context, args);
-  } finally {
-    proc.leave(context);
-  }
-};
-
 const countOf = (scope, client) => {
-  const limit = application.clients.get(scope);
+  const limit = application.services.clients.get(scope);
   if (!limit) return 0;
   return limit.counts.get(client) ?? 0;
 };
-
-const waitFor = async (check) => {
-  const limit = Date.now() + 2000;
-  while (!check()) {
-    if (Date.now() > limit) throw new Error('waitFor timed out');
-    await delay(2);
-  }
-};
-
-const aborted = (signal) =>
-  new Promise((resolve) => {
-    const onAbort = () => resolve(signal.reason);
-    if (signal.aborted) return void onAbort();
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 
 // Handlers that wait until the test lets them go
 const createGate = () => {
@@ -146,7 +107,7 @@ test('clients - services without client keep no counters', async () => {
   application.register('svc', { run: async () => 1 });
   const client = createClient();
   await callMethod('svc', 'run', { client });
-  assert.strictEqual(application.clients.size, 0);
+  assert.strictEqual(application.services.clients.size, 0);
 });
 
 test('clients - limits are checked in order, released in reverse', async () => {
@@ -231,24 +192,54 @@ test('clients - the count is freed when the handler fails', async () => {
   assert.strictEqual(countOf('', client), 0);
 });
 
-test('clients - a timeout frees the count, the handler runs on', async () => {
-  prepare({ client: 1, timeout: 20 });
-  let finished = false;
-  const stubborn = async () => {
-    await delay(150);
-    finished = true;
-  };
-  application.register('svc', { stubborn });
+test('timeout holds both limits until the handler settles', async () => {
+  const small = { concurrency: 1, size: 0, timeout: 0 };
+  prepare({ client: 1, queue: small, timeout: 20 });
+  const gate = createGate();
+  const remove = application.register('svc', { run: gate.handler });
   const client = createClient();
-  await assert.rejects(callMethod('svc', 'stubborn', { client }), {
+  await assert.rejects(callMethod('svc', 'run', { client }), {
     code: 'ETIMEOUT',
   });
-  assert.strictEqual(finished, false);
-  assert.strictEqual(countOf('', client), 0);
-  await assert.rejects(callMethod('svc', 'stubborn', { client }), {
-    code: 'ETIMEOUT',
+  remove();
+  application.register('svc', { run: async () => 42 });
+  await assert.rejects(callMethod('svc', 'run', { client }), { code: 429 });
+  await assert.rejects(
+    callMethod('svc', 'run', { client: {} }),
+    /queue is full/,
+  );
+  assert.strictEqual(gate.started, 1);
+  gate.open();
+  await waitFor(() => countOf('', client) === 0);
+  assert.strictEqual(application.semaphore.counter, queue.concurrency);
+  assert.strictEqual(await callMethod('svc', 'run', { client }), 42);
+});
+
+test('cancelling a queued call immediately restores capacity', async () => {
+  const small = { concurrency: 1, size: 1, timeout: 3000 };
+  const methods = { run: { queue: small } };
+  const unit = { methods, queue: { concurrency: 2, size: 0, timeout: 0 } };
+  prepare({ client: 1, units: { svc: unit } });
+  const gate = createGate();
+  application.register('svc', { run: gate.handler, other: async () => 42 });
+  const holder = callMethod('svc', 'run', { client: {} });
+  await waitFor(() => gate.started === 1);
+  const client = createClient();
+  const controller = new AbortController();
+  const queued = callMethod('svc', 'run', {
+    client,
+    signal: controller.signal,
   });
-  await waitFor(() => finished);
+  assert.strictEqual(application.semaphore.counter, queue.concurrency - 1);
+  assert.strictEqual(application.calls.pending.size, 1);
+  assert.strictEqual(await callMethod('svc', 'other', { client: {} }), 42);
+  controller.abort();
+  await assert.rejects(queued, { name: 'AbortError' });
+  assert.strictEqual(application.calls.pending.size, 0);
+  assert.strictEqual(await callMethod('svc', 'other', { client }), 42);
+  assert.strictEqual(gate.started, 1);
+  gate.open();
+  await holder;
 });
 
 const createWaiter = () => {
@@ -308,7 +299,7 @@ test('clients - a shutdown abort frees the count', async () => {
   const client = createClient();
   const call = callMethod('svc', 'wait', { client });
   await waitFor(() => waiter.started);
-  await application.calls.terminate();
+  await application.calls.close();
   assert.strictEqual((await call).code, 503);
   assert.strictEqual(countOf('', client), 0);
 });
@@ -334,7 +325,7 @@ test('clients - counters return to zero after many calls', async () => {
   await Promise.allSettled(settled);
   for (const client of clients) {
     for (const scope of ['', 'svc']) {
-      const limit = application.clients.get(scope);
+      const limit = application.services.clients.get(scope);
       assert.strictEqual(limit.counts.has(client), false);
     }
   }

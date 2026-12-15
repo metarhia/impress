@@ -126,8 +126,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
 };
 
 const validateConfig = async (config, discovered) => {
-  const root = __dirname;
-  const messages = await collectConfigErrors(config, root, discovered);
+  const messages = collectConfigErrors(config, discovered);
   for (let i = 0; i < messages.length; i++) {
     impress.console.error(messages[i]);
   }

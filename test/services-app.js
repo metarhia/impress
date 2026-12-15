@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
+const { Metacom } = require('metacom');
 
 const {
   sleep,
@@ -10,25 +11,42 @@ const {
   call,
   result,
   withApp,
-} = require('./services-harness.js');
+} = require('./helpers/services-harness.js');
 
-test('services app - start hook registers, call, introspect', async () => {
-  await withApp(async (port) => {
-    const echo = await result(port, 'svc/echo', { text: 'hi' });
-    assert.deepStrictEqual(echo, { status: 200, result: 'hi' });
-    const names = await result(port, 'svc/names');
-    assert.deepStrictEqual(Object.keys(names.result.svc).sort(), [
-      'drop',
-      'echo',
-      'ignore',
-      'leave',
-      'long',
-      'names',
-      'slow',
-      'state',
-    ]);
-    assert.deepStrictEqual(Object.keys(names.result.temp), ['one']);
-  });
+test('service discovery works without a system/introspect file', async () => {
+  const files = {
+    'api/svc.2/file.js': '({ access: "public", method: async () => 2 });',
+  };
+  await withApp(
+    async (port) => {
+      const http = await Metacom.connect(`http://127.0.0.1:${port}/api`);
+      try {
+        await http.load('svc');
+        assert.strictEqual(await http.api.svc.file(), 2);
+        assert.strictEqual(await http.api.svc.echo({ text: 'ok' }), 'ok');
+      } finally {
+        http.close();
+      }
+      const host = await Metacom.connect(`ws://127.0.0.1:${port}/api`);
+      try {
+        await host.load('svc', 'svc.2', 'temp');
+        assert.strictEqual(await host.api.svc.echo({ text: 'hi' }), 'hi');
+        assert.strictEqual(await host.api.svc.file(), 2);
+        assert.strictEqual(await host.api['svc.2'].file(), 2);
+        assert.strictEqual(await host.api.temp.one(), 'hidden');
+        await host.api.svc.leave();
+        await assert.rejects(host.api.svc.echo({ text: 'gone' }), {
+          code: 404,
+        });
+        assert.strictEqual(await host.api.svc.file(), 2);
+      } finally {
+        host.close();
+      }
+    },
+    {},
+    null,
+    files,
+  );
 });
 
 test('services app - unlisted and removed methods are 404', async () => {

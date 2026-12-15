@@ -9,12 +9,11 @@ const path = require('node:path');
 
 const { readFixture, toSection } = require('./section.js');
 
-const ROOT = path.join(__dirname, '..');
+const ROOT = path.join(__dirname, '..', '..');
 const IMPRESS = path.join(ROOT, 'impress.js');
 const SHARED = ['scale', 'lifecycle', 'scheduler', 'sessions'];
 const WIN = process.platform === 'win32';
 const START = readFixture('services/start.js');
-const INTROSPECT = readFixture('services/introspect.js');
 const NETWORK = readFixture('services/config-network.js');
 const SERVICES = readFixture('services/config-services.js');
 const RUN_LIMIT_MS = 30000;
@@ -57,7 +56,7 @@ const singleGroup = (port) => ({
 });
 
 // extra: files of config/, files: any other files by their path in the app,
-// lib/svc/start.js and api/system/introspect.js are the defaults
+// lib/svc/start.js is the default
 const writeApp = async (extra = {}, groups = null, files = {}) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-svc-'));
   const configDir = path.join(dir, 'config');
@@ -65,7 +64,7 @@ const writeApp = async (extra = {}, groups = null, files = {}) => {
   const pkg = { name: 'fixture', version: '1.0.0' };
   await fsp.writeFile(path.join(dir, 'package.json'), JSON.stringify(pkg));
   await fsp.writeFile(path.join(dir, '.applications'), '.\n');
-  const from = path.join(__dirname, 'config');
+  const from = path.join(__dirname, '..', 'config');
   for (const name of SHARED) {
     const file = `${name}.js`;
     await fsp.copyFile(path.join(from, file), path.join(configDir, file));
@@ -85,7 +84,6 @@ const writeApp = async (extra = {}, groups = null, files = {}) => {
   }
   const app = {
     'lib/svc/start.js': START,
-    'api/system/introspect.js': INTROSPECT,
     ...files,
   };
   for (const name of Object.keys(app)) {

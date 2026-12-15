@@ -23,13 +23,42 @@ const makeDir = async () =>
 const createPlanner = async (dir = makeDir()) =>
   new Planner(await dir, CONFIG, OPTIONS);
 
-test('lib/planner - should initialize with empty tasks map', async () => {
-  const planner = await createPlanner();
-  assert.strictEqual(planner.tasks instanceof Map, true);
-  assert.strictEqual(planner.tasks.size, 0);
-  assert.strictEqual(planner.topics instanceof Map, true);
-  await planner.stop();
-});
+for (const size of [0, 1]) {
+  test(`scheduler keeps the active slot on refusal, size ${size}`, async () => {
+    const config = { concurrency: 1, size, timeout: 10 };
+    const planner = await new Planner(await makeDir(), config, OPTIONS);
+    const hold = Promise.withResolvers();
+    const task = (id, name = 'sync') => ({ id, name, runCount: 0 });
+    const first = task(1);
+    const second = task(2);
+    const third = task(3);
+    const other = task(4, 'cleanup');
+    const calls = [];
+    planner.invoke = async (job) => {
+      calls.push(job.id);
+      if (job === first) await hold.promise;
+      return job.id;
+    };
+
+    const running = planner.execute(first);
+    await planner.execute(second);
+    await planner.execute(third);
+    await planner.execute(other);
+    assert.deepStrictEqual(calls, [1, 4]);
+    assert.strictEqual(second.success, false);
+    assert.match(second.error.message, size ? /timeout/ : /full/);
+    assert.strictEqual(third.success, false);
+    assert.strictEqual(other.success, true);
+    hold.resolve();
+    await running;
+    await planner.execute(second);
+    assert.strictEqual(second.success, true);
+    assert.strictEqual(second.error, null);
+    assert.strictEqual(second.result, 2);
+    assert.strictEqual(second.runCount, 2);
+    assert.strictEqual(planner.topics.size, 0);
+  });
+}
 
 test('lib/planner - should add and remove a task', async () => {
   const planner = await createPlanner();

@@ -7,8 +7,13 @@ const { createHash } = require('node:crypto');
 const { Metacom } = require('metacom');
 const { subtle } = globalThis.crypto;
 
-const { call, result, sleep, withApp } = require('./services-harness.js');
-const { readFixture, toSection } = require('./section.js');
+const {
+  call,
+  result,
+  sleep,
+  withApp,
+} = require('./helpers/services-harness.js');
+const { readFixture, toSection } = require('./helpers/section.js');
 
 const START = readFixture('protection/start.js');
 const SECRET = readFixture('protection/secret.js');

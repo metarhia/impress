@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const http = require('node:http');
 
 const { Metacom } = require('metacom');
-const { sleep, result, withApp } = require('./services-harness.js');
+const { sleep, result, withApp } = require('./helpers/services-harness.js');
 
 const untilState = async (port, check) => {
   const limit = Date.now() + 3000;

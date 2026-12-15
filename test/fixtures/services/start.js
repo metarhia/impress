@@ -30,13 +30,7 @@ async () => {
       return 'late';
     },
     state: async () => state,
-    names: async () => application.introspect(['svc', 'temp']),
     drop: async () => {
-      application.register('who', { worker: async () => application.worker });
-      if (application.worker.owner) {
-        application.register('owned', { root: async () => 'opened' });
-      }
-
       application.register('temp', { one: async () => 1 })();
       return Object.keys(await application.introspect(['temp']));
     },
