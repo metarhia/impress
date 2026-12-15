@@ -9,33 +9,13 @@
 
 </div>
 
-**Enterprise** application server for **[Node.js](http://nodejs.org)**: secure,
-lightweight, interactive, and scalable.
-
-## Description
-
-**First** Node.js server scaled with **multithreading** and extra thin workload
-**isolation**. Optimized for **high-intensive** data exchange, rapid development,
-and **clean architecture**. Provides everything you need out of the box for
-**reliable** and **efficient backend**, network communication with web and mobile
-clients, protocol-agnostic **API**, run-time type validation, real-time and
-in-memory data processing, and **reliable stateful** services.
-
-**Weak sides**: not a good choice for content publishing including blogs and
-online stores, server-side rendering, serving static content and stateless
-services.
-
-**Strong sides**: security and architecture for enterprise-level applications,
-long-lived connections over websocket to minimize overhead for cryptographic
-handshake, no third-party dependencies.
+Impress is a Node.js application server for stateful services. It loads
+application code in worker threads, exposes methods through Metacom over
+HTTP and WebSocket, and validates API data and configuration with MetaSchema.
 
 ## Quick start
 
-- See project template: [metarhia/Example](https://github.com/metarhia/Example)
-- Start server with `node server.js`
-- See [documentation and specifications](https://github.com/metarhia/Contracts)
-
-While testing this branch, use Metacom
+Use Node.js 22 or later. While testing this branch, use Metacom
 [xxii-unified](https://github.com/metarhia/metacom/pull/573) from commit
 `6e70f6f` or later on both the server and the client. Impress loads the
 application's copy first. Rebuild any bundled clients.
@@ -45,71 +25,64 @@ and bounded integers. The published 2.2.2 lacks these declarations.
 Once both Git revisions are available to your checkout, run
 `npm ci --allow-git=root` with npm 12, followed by `npm test`.
 
-API endpoint example: `application/api/example.1/citiesByCountry.js`
+In an Impress project, put this method in `application/api/math/add.js`.
 
 ```js
-async ({ countryId }) => {
-  const fields = ['cityId', 'name'];
-  const where = { countryId };
-  const data = await db.select('City', fields, where);
-  return { result: 'success', data };
+({
+  access: 'public',
+  parameters: { a: 'number', b: 'number' },
+  returns: 'number',
+  method: async ({ a, b }) => a + b,
+});
+```
+
+Start the application with `node server.js`. With the server group below,
+a Node.js client can discover and call the method directly.
+
+```js
+const { Metacom } = require('metacom');
+
+const main = async () => {
+  const client = await Metacom.connect('ws://127.0.0.1:8000/api');
+  try {
+    await client.load('math');
+    console.log(await client.api.math.add({ a: 2, b: 3 })); // 5
+  } finally {
+    client.close();
+  }
 };
+
+main().catch(console.error);
 ```
-
-You can call it from client-side:
-
-```js
-const res = await metacom.api.example.citiesByCountry({ countryId: 3 });
-```
-
-## Metarhia and impress application server way
-
-- Applied code needs to be simple and secure, so we use sandboxing with v8
-  isolated contexts, worker threads and javascript closures;
-- Domain code should be separated from system code; so we use DDD, layered
-  (onion) architecture, DI, SOLID and GRASP principles, contract-based approach;
-- Impress supports stateful applications with RPC and client-session sticky to
-  servers; microservices, centralized or distributed architecture;
-- No I/O is faster even than async I/O, so we hold state in memory, share it
-  among multiple threads and use lazy I/O for persistent storage;
-- We use just internal trusted dependencies, no third-party npm packages;
-  total Metarhia technology stack size is less than 2mb.
-
-## Features
-
-- **API auto-routing** calls to `endpoint` for rapid API development (no need to add routes manually)
-- **API concurrency**: request execution timeout and execution queue with both timeout and size limitations
-- **Schemas** for API contract, data structures validation, and domain models
-- **Application server** supports different API styles: RPC over AJAX and over Websocket, REST, and web hooks
-- **Multiple protocols** support: HTTP, HTTPS, WS, WSS
-- **Auto loader** with `start` hooks, namespace generation for code and dependencies
-- **Live reload** of code through filesystem watch
-- **Graceful shutdown** with `stop` hooks
-- **Minimal dependencies** and reduced code size
-- **Layered architecture**: api, domain logic, data access layer, and system code layer (hidden)
-- **Code sandboxing** for enhanced security and execution context isolation
-- **Code protection**: reference pollution prevention, prototype pollution prevention
-- **Multi-threading** for CPU utilization and execution isolation
-- **Load balancing** for simple scaling with redirection to multiple ports
-- **Caching**: in-memory caching for APIs and static files
-- **Configuration**: environment-specific application settings
-- **Database access** layer compatible with PostgreSQL with SQL-injection protection
-- **Persistent sessions** with authentication, groups, and anonymous sessions
-- **Buffered logging** (lazy write) with log rotation (keep logs N days) and console interface
-- **Testing**: integrated node.js native test runner and table-test support
-- **Inter-process** communication and shared memory used for state management
-- **File utilities**: upload, download, support for partial content and streaming
-- **Task Management**: scheduled task execution at specific intervals or certain times
 
 ## Configuration
 
-Application settings are files in `application/config`: `network.js`,
-`lifecycle.js`, `scheduler.js`, `workers.js`, and `server.js`.
+Put application settings in `application/config`. The required sections are
+`log.js`, `network.js`, `lifecycle.js`, `scheduler.js`, `workers.js` and
+`sessions.js`. See [sample settings](test/config). MetaSchema checks
+each section before workers start. Omit optional fields or set them to
+`undefined`. An explicit `null` or an unknown field fails validation with
+its full path, such as `server.api.ports`. Impress also checks repeated
+ports, available protocols and limits shared between sections.
 
-`server.js` holds server groups. Each `ports` entry is one thread, and an
-entry may be an array of ports. `protocols` are ALPN ids. `http/1.1` and `h2`
-come from metacom. Other protocols come from a dependency `metarhia.protocols`
-field. `balance` and `redirect` are group fields.
+For an HTTP and WebSocket server, add `application/config/server.js`.
+
+```js
+({
+  api: { host: '127.0.0.1', ports: [8000], protocols: ['http/1.1'] },
+});
+```
+
+Each key names a group. Each `ports` entry creates one thread. Use
+`[8000, 8001]` for two threads or `[[8000, 8001]]` for a single thread
+listening on both ports. Metacom handles `http/1.1` and `h2`. Dependencies
+advertise other protocols through `metarhia.protocols` in their package
+manifests. A group can override the network defaults, balance another
+group or redirect to HTTPS.
+
+Optional `cache.js` controls the static file cache. `maxFileSize` limits the
+size of a single cached file. Larger files in `static` are read from the disk
+for each request. The static reader has no aggregate memory cap.
 
 ## Threads
 

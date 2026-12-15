@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Refuse `sessions.expire` unless it is zero or a positive integer, and
+  `workers.wait` and `workers.timeout` that overflow a timer together.
+- Breaking: remove the settings that nothing read: `sid`, `regenerate`,
+  `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
+  `cache.js` and the section `scale.js`, which is now ignored. A config
+  that still sets the fields fails validation.
+- Validate server groups, queues and cache settings using MetaSchema. Check
+  provider availability and repeated ports before startup.
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`

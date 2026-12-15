@@ -126,8 +126,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
 };
 
 const validateConfig = async (config, discovered) => {
-  const root = __dirname;
-  const messages = await collectConfigErrors(config, root, discovered);
+  const messages = collectConfigErrors(config, discovered);
   for (let i = 0; i < messages.length; i++) {
     impress.console.error(messages[i]);
   }
@@ -171,8 +170,7 @@ const loadApplication = async (dir, master, discovered) => {
     const kind = front ? 'balancer' : 'server';
     await startWorker(app, kind, thread);
   }
-  const poolSize = workers.pool || 0;
-  for (let i = 0; i < poolSize; i++) await startWorker(app, 'worker', null);
+  for (let i = 0; i < workers.pool; i++) await startWorker(app, 'worker', null);
   impress.applications.set(dir, app);
 };
 

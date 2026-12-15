@@ -7,14 +7,6 @@ export interface LogConfig {
   json?: boolean;
 }
 
-export interface ScaleConfig {
-  cloud: string;
-  server: string;
-  instance: 'standalone' | 'controller' | 'server';
-  token: string;
-  gc: number;
-}
-
 export type Protocol =
   'http/1.1' | 'h2' | 'stun.turn' | 'stun.nat-discovery' | (string & {});
 
@@ -75,21 +67,12 @@ export interface WorkersConfig {
 }
 
 export interface CacheConfig {
-  size: string;
-  maxFileSize: string;
-  avoid?: Array<string>;
+  maxFileSize?: string;
 }
 
 export interface SessionsConfig {
-  sid: string;
   characters: string;
   length: number;
   secret: string;
-  regenerate: number;
   expire: number;
-  persistent: boolean;
-  limits: {
-    ip: number;
-    user: number;
-  };
 }
