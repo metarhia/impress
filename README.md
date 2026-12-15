@@ -106,9 +106,13 @@ async () => {
 
 `application.register(unit, methods, options)` exposes the listed functions
 as `method(args, context)`. Unit and method names must be nonempty and
-exclude `.` and `/`. The returned function removes only registrations that
-still belong to this call. A later replacement survives. Registration
-requires a thread serving the application and ends when shutdown starts.
+exclude `.` and `/`. Registration requires a thread serving the application
+and ends when shutdown starts.
+
+Impress reads the handlers and options once and validates the entire group
+before installing it. If registration fails, the previous methods remain
+available. The returned function removes only registrations that still
+belong to this call. A later replacement survives.
 
 Registered methods take priority over API files of the same name. Removing
 a registration reveals the file again. The built-in `system/introspect`
@@ -171,6 +175,9 @@ grace is half of `lifecycle.stop` rounded down and must be shorter than
 that outer deadline. Impress waits for handlers before closing listeners,
 connections, domain modules, storage and libraries. A handler that ignores
 its signal can delay shutdown until the main process forces exit.
+
+A connection can close while Metacom is still sealing the final reply.
+If a write loses its reply, check the stored result before retrying it.
 
 ## Protection of connections
 

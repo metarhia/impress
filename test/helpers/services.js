@@ -18,6 +18,8 @@ const prepare = (services = undefined, request = 1000) => {
   application.config = { network: { timeouts, queue }, services };
   application.semaphore = new Queue(queue);
   application.finalization = false;
+  application.server = null;
+  application.protection = null;
   application.calls = new Calls();
   application.services.units.clear();
   application.services.queues.clear();

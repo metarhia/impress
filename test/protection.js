@@ -2,13 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const wt = require('node:worker_threads');
-
-const cwd = process.cwd();
-const thread = { application: true };
-wt.workerData = { id: 1, kind: 'server', root: cwd, path: cwd, thread };
-
-const application = require('../lib/application.js');
+const { application, prepare } = require('./helpers/services.js');
 const { metarhia } = require('../lib/deps.js');
 const { readProtection, checkGivenIdentity } = require('../lib/protection.js');
 const { createServerPolicy } = require('../lib/protection.js');
@@ -18,14 +12,6 @@ const ALGORITHM = { name: 'Ed25519' };
 const USAGES = ['sign', 'verify'];
 
 const createPair = () => subtle.generateKey(ALGORITHM, true, USAGES);
-
-const prepare = () => {
-  application.config = { network: { timeouts: {} } };
-  application.finalization = false;
-  application.server = null;
-  application.protection = null;
-  application.services.units.clear();
-};
 
 test('startup refuses an incompatible application Metacom', async () => {
   prepare();
@@ -143,6 +129,22 @@ test('setProtection - the sandbox exposes it', () => {
 test('readProtection - an identity function is kept as given', () => {
   const identity = async () => null;
   assert.strictEqual(readProtection({ identity }).identity, identity);
+});
+
+test('readProtection keeps the callback and keys it validated', () => {
+  let reads = 0;
+  const verify = () => true;
+  const trusted = ['first'];
+  const policy = readProtection({
+    trusted,
+    get verify() {
+      return ++reads === 1 ? verify : null;
+    },
+  });
+  trusted[0] = 'changed';
+  assert.strictEqual(reads, 1);
+  assert.strictEqual(policy.verify, verify);
+  assert.deepStrictEqual(policy.trusted, ['first']);
 });
 
 test('server policy - holds the config, the keys and the selection', () => {

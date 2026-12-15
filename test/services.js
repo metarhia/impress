@@ -57,6 +57,48 @@ test('services - access defaults to public and follows options', () => {
   assert.strictEqual(closed.access, 'session');
 });
 
+test('registration installs exactly the values it validated', async () => {
+  prepare();
+  let reads = 0;
+  let checks = 0;
+  const methods = {
+    get read() {
+      const value = ++reads;
+      return async () => value;
+    },
+  };
+  const options = {
+    get access() {
+      return ++checks === 1 ? 'session' : 'public';
+    },
+  };
+  application.register('files', methods, options);
+  assert.strictEqual(
+    application.getMethod('files', '*', 'read').access,
+    'session',
+  );
+  assert.strictEqual(await callMethod('files', 'read'), 1);
+  assert.strictEqual(reads, 1);
+  assert.strictEqual(checks, 1);
+});
+
+test('a failed registration leaves the previous unit intact', async () => {
+  prepare();
+  const remove = application.register('files', { read: async () => 1 });
+  const before = application.introspect(['files']);
+  const methods = {
+    read: async ({ key }) => key,
+    get write() {
+      throw new Error('Failed to load write');
+    },
+  };
+  assert.throws(() => application.register('files', methods), /Failed to load/);
+  assert.deepStrictEqual(application.introspect(['files']), before);
+  assert.strictEqual(await callMethod('files', 'read'), 1);
+  remove();
+  assert.deepStrictEqual(application.introspect(['files']), {});
+});
+
 test('services - invalid registration changes nothing', () => {
   prepare();
   const good = async () => 0;
@@ -448,23 +490,24 @@ test('shutdown - a call queued before shutdown does not start', async () => {
 test('shutdown - work still running after grace is cancelled', async () => {
   const closing = createClosing();
   const state = track();
-  let stoppedAt = 0;
+  const context = {};
+  const release = Promise.withResolvers();
   const work = async (args, context) => {
     state.mark();
-    const reason = await aborted(context.signal);
-    await delay(30);
-    stoppedAt = Date.now();
-    throw reason;
+    await release.promise;
+    context.signal.throwIfAborted();
   };
-  const call = callProc(serviceOf(closing, work));
-  const refused = assert.rejects(call, { code: 503 });
+  const call = callProc(serviceOf(closing, work), context);
   await state.ready();
-  const startedAt = Date.now();
-  await closing.shutdown();
-  assert.ok(Date.now() - startedAt >= 55);
-  assert.ok(stoppedAt > 0, 'shutdown did not wait for settlement');
+  const shutdown = closing.shutdown();
+  const reason = await aborted(context.signal);
+  assert.strictEqual(reason.code, 503);
+  assert.strictEqual(closing.calls.active.size, 1);
+  assert.deepStrictEqual(closing.stopped, []);
+  release.resolve();
+  await assert.rejects(call, (error) => error === reason);
+  await shutdown;
   assert.ok(closing.stopped.includes('storage'));
-  await refused;
 });
 
 test('shutdown - settlement has no deadline', async () => {

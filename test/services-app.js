@@ -49,6 +49,30 @@ test('service discovery works without a system/introspect file', async () => {
   );
 });
 
+test('an explicit system/introspect controls service discovery', async () => {
+  const files = {
+    'api/system/introspect.js': `({
+      access: 'public',
+      method: async () => ({ svc: { echo: ['text'] } }),
+    });`,
+  };
+  await withApp(
+    async (port) => {
+      const host = await Metacom.connect(`ws://127.0.0.1:${port}/api`);
+      try {
+        await host.load('svc');
+        assert.strictEqual(await host.api.svc.echo({ text: 'ok' }), 'ok');
+        assert.strictEqual(host.api.svc.state, undefined);
+      } finally {
+        host.close();
+      }
+    },
+    {},
+    null,
+    files,
+  );
+});
+
 test('services app - unlisted and removed methods are 404', async () => {
   await withApp(async (port) => {
     const hidden = await call(port, 'svc/hidden');
