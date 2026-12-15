@@ -45,8 +45,14 @@
   holds its worker.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
-- If the pool has no worker in time, `application.invoke` rejects with
-  `ENOTHREAD`.
+- Reserve task ids from filenames. Log damaged files by name and load
+  the others. `scheduler.add` never overwrites a file and returns an
+  empty string if the write fails.
+- Keep a one-time task due across restarts while it waits for a queue
+  slot or a worker. Retry after one second if the queue or pool refuses
+  it. Shutdown and `remove(id)` prevent waiting tasks from starting.
+  If no worker is available, interval tasks skip that run and
+  `application.invoke` rejects with `ENOTHREAD`.
 - Answer an exception thrown by a method, its `validate` or a registered
   service with 500 and the status text unless it has a numeric code. The
   message and stack stay in the server log. Returned errors, timeouts and
@@ -74,6 +80,9 @@
   work.
 - Sign out every open connection of a session deleted from the built-in
   provider.
+- Scheduler: run tasks for a weekday or a later date. A task without an
+  interval runs once and is removed, the current minute is due. Log a task
+  that is removed at start because its moment has passed.
 - Load the other files of a directory when one file of `api`, `lib`, `db`,
   `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
 - Use the highest API version with methods for unversioned calls,
@@ -81,6 +90,9 @@
   Remove empty versions, signatures and units.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
+- Scheduler: start stored tasks when all applications have started, so a
+  task due in the minute of the start runs, and stop the timers when
+  shutdown begins.
 - Add `application.register(unit, methods, { access, protect })` and return a
   cleanup function. Registered services and file methods share discovery,
   execution, cancellation and shutdown. Explicit system methods take priority
@@ -96,6 +108,8 @@
   `context.signal` and the handler keeps its slots until it settles.
 - Reject new and queued calls on shutdown. Give active handlers a grace
   period, abort remaining work and wait for cleanup before stopping storage.
+- Fix scheduler capacity after a rejected task and clear the previous
+  result and error before retrying.
 - Add `config/protection.js` and `application.setProtection`. Check server key
   pairs before listening. Refuse unsealed network calls to selected methods.
   Handlers can use Metacom's `context.sealed`, `context.protection` and
@@ -111,6 +125,8 @@
 - Pool workers no longer load `static` and `cert`
 - Replace a crashed pool worker in the pool. Return the worker after a shared
   call that had to wait for it. `workers.timeout: 0` sets no time limit
+- Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
+  They ran without a pause
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
 - Expire sessions of the built-in provider after `sessions.expire` ms without

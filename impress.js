@@ -33,8 +33,10 @@ const impress = {
   close: () => {},
   finalization: false,
   initialization: true,
+  stopping: false,
   console,
   applications: new Map(),
+  loaded: false,
   lastWorkerId: 0,
   startTimer: null,
 };
@@ -56,6 +58,15 @@ const logError = (type) => (caught) => {
   if (impress.initialization) exit('Can not start Application server', 1);
 };
 
+// Tasks start when every application has started
+const openPlanner = () => {
+  if (!impress.loaded || impress.stopping) return;
+  for (const app of impress.applications.values()) {
+    if (app.ready !== app.threads.size) return;
+  }
+  impress.planner.open();
+};
+
 const sendAll = (app, unit, name, data) => {
   for (const link of app.links.values()) link.send(unit, name, data);
 };
@@ -70,6 +81,7 @@ const threadUnits = (app, worker, kind) => ({
       impress.initialization = false;
       impress.console.info(`App started: ${app.path}`);
       sendAll(app, 'thread', 'ready', {});
+      openPlanner();
     },
     terminate: async ({ code }) => {
       process.emit('TERMINATE', code);
@@ -195,13 +207,16 @@ const loadApplications = async () => {
 };
 
 const stop = async (signal = 'SIGINT', code = 0) => {
+  impress.stopping = true;
+  const saved = impress.planner?.close();
   const portsClosed = new Promise((resolve) => {
     impress.console.info('Graceful shutdown in worker 0');
     const timeout = setTimeout(() => {
       impress.console.error('Exit with graceful shutdown timeout');
       resolve();
     }, impress.config.lifecycle.stop);
-    impress.close = () => {
+    impress.close = async () => {
+      await saved;
       clearTimeout(timeout);
       resolve();
     };
@@ -240,4 +255,10 @@ if (process.stdin.isTTY) {
     if (key === CTRL_C) stop();
   });
 }
-loadApplications().catch(logError('Initialization'));
+const start = async () => {
+  await loadApplications();
+  impress.loaded = true;
+  openPlanner();
+};
+
+start().catch(logError('Initialization'));

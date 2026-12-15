@@ -13,10 +13,14 @@ export interface Task {
   run: string;
 }
 
+// A one-time task refused by the queue or worker pool stays due across
+// retries and restarts. An interval task waits for the next interval
 export interface Scheduler {
+  // The task id, or an empty string if scheduling or saving failed
   add(task: Task): Promise<string>;
-  remove(id: string): void;
-  stop(name: string): void;
+  // Also cancels a task waiting for a queue slot or a worker
+  remove(id: string): Promise<void>;
+  stop(name?: string): Promise<void>;
 }
 
 export interface InvokeTarget {

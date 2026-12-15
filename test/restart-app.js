@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
+const { delay, nowDate } = require('metautil');
 const app = require('./helpers/app.js');
 const { toSection } = require('./helpers/section.js');
 const { call, result } = require('./helpers/services-harness.js');
@@ -165,6 +166,89 @@ test('restart app - an exclusive job waits for shared ones', async () => {
     assert.deepStrictEqual(lines.slice(4), ['start c', 'end c']);
   } finally {
     await app.stopApp(running);
+    await app.removeApp(dir);
+  }
+});
+
+// Tasks of the scheduler write their names down
+const TASKS = {
+  'lib/tasks.js': `({
+    mark: async ({ name }) => {
+      const file = node.path.join(process.cwd(), 'tasks.txt');
+      await node.fs.promises.appendFile(file, \`\${name}\\n\`);
+    },
+  })`,
+  'api/tasks/every.js': publicMethod(`
+    const task = { name: 'tick', every: '1s', run: 'lib.tasks.mark' };
+    return application.scheduler.add({ ...task, args: { name: 'tick' } });
+  `),
+  'api/tasks/hold.js': publicMethod(`
+    const file = node.path.join(process.cwd(), 'held.txt');
+    await node.fs.promises.writeFile(file, 'held');
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    return 'held';
+  `),
+};
+
+// A one-off task at the time of day of this minute in UTC, written before
+// the start. Close to the end of the minute it waits for the next one.
+const writeDueTask = async (dir) => {
+  const second = new Date().getUTCSeconds();
+  if (second > 45) await delay((61 - second) * 1000);
+  const now = new Date();
+  const every = `${now.getUTCHours()}:${now.getUTCMinutes()}`;
+  const id = `${nowDate()}-id-0`;
+  const args = { name: 'due' };
+  const run = 'lib.tasks.mark';
+  const task = { id, app: dir, name: 'due', every, args, run };
+  const tasks = path.join(dir, 'tasks');
+  await fsp.mkdir(tasks);
+  await fsp.writeFile(path.join(tasks, `${id}.json`), JSON.stringify(task));
+};
+
+test('restart app - a task due at the start runs after the start', async () => {
+  const { dir } = await writeApp(TASKS, POOL);
+  try {
+    await writeDueTask(dir);
+    const running = app.spawnApp(dir);
+    try {
+      await app.started(running, LIMIT_MS);
+      const isDone = async () => (await readLines(dir, 'tasks.txt')).length;
+      const done = await app.until(isDone, 5000);
+      const output = app.plain(running.state.output);
+      assert.ok(done, output);
+      assert.doesNotMatch(output, /No application/);
+      const files = await fsp.readdir(path.join(dir, 'tasks'));
+      assert.deepStrictEqual(files, []);
+    } finally {
+      await app.stopApp(running);
+    }
+  } finally {
+    await app.removeApp(dir);
+  }
+});
+
+test('restart app - no task runs while the server stops', async () => {
+  const workers = { ...POOL, wait: 200 };
+  const { dir, port } = await writeApp(TASKS, workers);
+  try {
+    const running = app.spawnApp(dir);
+    await app.started(running, LIMIT_MS);
+    await call(port, 'tasks/every');
+    const isTicked = async () => (await readLines(dir, 'tasks.txt')).length;
+    assert.ok(await app.until(isTicked, 5000), running.state.output);
+    call(port, 'tasks/hold').catch(() => {});
+    const isHeld = async () => (await readLines(dir, 'held.txt')).length;
+    assert.ok(await app.until(isHeld, 3000), running.state.output);
+    app.requestStop(running.child);
+    const code = await app.exited(running, LIMIT_MS);
+    const output = app.plain(running.state.output);
+    assert.strictEqual(code, 0, output);
+    const stopping = output.slice(output.indexOf('Graceful shutdown'));
+    assert.doesNotMatch(stopping, /No thread available|shutting down/);
+    const files = await fsp.readdir(path.join(dir, 'tasks'));
+    assert.strictEqual(files.length, 1);
+  } finally {
     await app.removeApp(dir);
   }
 });

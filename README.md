@@ -440,6 +440,31 @@ async ({ challenge }, context) => {
   prefix is reserved for Metacom and is refused.
 - Treat the bytes as secret if you use them as a key.
 
+## Scheduled tasks
+
+`application.scheduler.add({ name, every, args, run })` stores a task in
+`application/tasks` and calls the function named by `run` on a pool worker.
+It returns the task id on success or an empty string if scheduling or
+writing the file fails. Impress logs the error. At startup it logs a
+damaged file by name, leaves it in place and loads the other tasks.
+
+`every` follows `parseEvery` of Metautil and counts in UTC. A task with an
+interval, such as `'30d'`, repeats. A task without one, such as `'10:30'`,
+`'Thu 10:30'` or `'17th 10:00'`, runs once, at the next moment that
+matches, and is then removed. The current minute counts as due. A task
+whose moment has passed is refused, and one that passed while the server
+was down is removed at start with a log entry. Stored tasks start when all
+applications have started, and shutdown stops their timers.
+
+If the queue is full, the wait times out or the pool has no worker for a
+one-time task, Impress keeps the task due in its file and tries again
+after one second. If shutdown interrupts the wait or a retry, the task
+runs when the planner opens, even after its scheduled minute.
+`application.scheduler.remove(id)` also cancels a task waiting for a
+queue slot or a worker. An interval task that gets no worker waits for
+its next interval. Once Impress sends a job to a worker, a failure or
+lost reply counts as a run.
+
 ## Threads
 
 Every thread talks to the main thread over its own metacom link: a
