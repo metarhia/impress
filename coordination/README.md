@@ -1,20 +1,20 @@
 # Coordination for Impress #2030
 
-These are proposals for the agents working in neighboring repositories.
-The current Impress branch works without the proposed dependency changes.
+These documents capture the original requests for neighboring projects.
+Impress now requires Metacom server preparation and reply draining.
 
 | Owner                       | Request                                                             | State            |
 | --------------------------- | ------------------------------------------------------------------- | ---------------- |
-| Metacom                     | [Server preparation, discovery and response completion](metacom.md) | Proposed         |
+| Metacom                     | [Server preparation, discovery and response completion](metacom.md) | Required         |
 | MetaSchema                  | [Strict records and dictionaries](metaschema.md)                    | Proposed         |
 | Metautil                    | [Cancellable queue](metautil.md)                                    | Proposed         |
 | GlobalStorage and XXII.chat | [Storage and server integration](integration.md)                    | Check on upgrade |
 
 ## How to work in parallel
 
-These documents describe the original requests. Use the shared local
-coordination directory for active proposals, replies and integration
-results when it is available. Keep local reports out of this repository.
+Use the shared local coordination directory for active proposals, replies
+and integration results when it is available. Keep local reports out of
+this repository.
 
 1. For a ready change, test the reported revisions together in a temporary
    consumer installation. Check what the application actually resolves with
@@ -28,5 +28,5 @@ results when it is available. Keep local reports out of this repository.
    CI install command and update the README at the same time.
 
 Current Metacom reference is [#573](https://github.com/metarhia/metacom/pull/573),
-branch `xxii-unified`, lockfile revision `14269ef719202a552afb690531332a7ea4aa516a`.
+branch `xxii-unified`, lockfile revision `6e70f6f0b7e10d37e5e33fe4cabea51e9efab002`.
 Refresh that revision deliberately when accepting another change.

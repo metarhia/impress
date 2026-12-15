@@ -152,6 +152,16 @@ const result = async (port, method, args) => {
   return { status: reply.status, result: parsed.result };
 };
 
+const untilState = async (port, check) => {
+  const limit = Date.now() + 3000;
+  while (Date.now() < limit) {
+    const state = (await result(port, 'svc/state')).result;
+    if (check(state)) return state;
+    await sleep(25);
+  }
+  throw new Error('Timed out waiting for service state');
+};
+
 const withApp = async (check, extra, groups = null, files = {}) => {
   const { dir, port } = await writeApp(extra, groups, files);
   let app = null;
@@ -169,4 +179,12 @@ const withApp = async (check, extra, groups = null, files = {}) => {
   }
 };
 
-module.exports = { sleep, reservePort, requestStop, call, result, withApp };
+module.exports = {
+  sleep,
+  reservePort,
+  requestStop,
+  call,
+  result,
+  untilState,
+  withApp,
+};

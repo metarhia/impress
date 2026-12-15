@@ -35,6 +35,22 @@ test('services - register, call, introspect and remove', async () => {
   unregister();
 });
 
+test('discovery waits in the application queue and stops with it', async () => {
+  prepare();
+  const single = new Queue({ concurrency: 1, size: 1, timeout: 1000 });
+  application.semaphore = single;
+  single.take();
+  const pending = callMethod('system', 'introspect', {}, ['svc']);
+  assert.strictEqual(single.waiting.size, 1);
+  const refused = assert.rejects(pending, { code: 503 });
+  application.finalization = true;
+  await application.calls.close();
+  await refused;
+  assert.strictEqual(single.waiting.size, 0);
+  single.leave();
+  assert.ok(single.empty);
+});
+
 test('services - an unlisted method is not found', () => {
   prepare();
   const listed = async () => 'listed';
@@ -388,16 +404,19 @@ test('services - every registration of a unit shares its queue', async () => {
 
 const STOPPED = ['listener', 'clients', 'domain', 'storage', 'lib'];
 
-const createClosing = () => {
+const createClosing = (drain = async () => true) => {
   const stopped = [];
   const step = (name) => async () => void stopped.push(name);
+  const server = { drain, close: step('clients') };
   const closing = {
+    kind: 'server',
     finalization: false,
     calls: new Calls(),
     config: { lifecycle: { stop: 1000 }, services: { grace: 60 } },
     semaphore: new Queue(queue),
     listener: { close: step('listener') },
-    servers: [{ close: step('clients') }],
+    server,
+    servers: [server],
     domain: { stop: step('domain') },
     db: { stop: step('storage') },
     lib: { stop: step('lib') },
@@ -428,6 +447,34 @@ const track = () => {
   state.ready = () => waitFor(() => state.started);
   return state;
 };
+
+test('shutdown drains replies within the remaining budget', async (t) => {
+  const closing = createClosing(async (remaining) => {
+    closing.stopped.push(remaining);
+    return false;
+  });
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  closing.calls.close = async () => {
+    now += 350.5;
+  };
+  closing.console = { warn: (message) => closing.stopped.push(message) };
+  await closing.shutdown();
+  const [remaining, warning, ...steps] = closing.stopped;
+  assert.strictEqual(remaining, 649);
+  assert.match(warning, /RPC replies/);
+  assert.deepStrictEqual(steps, STOPPED);
+});
+
+test('shutdown continues cleanup after a transport failure', async () => {
+  const failure = new Error('Write failed');
+  const closing = createClosing(async () => {
+    throw failure;
+  });
+  closing.console = { error: (error) => closing.stopped.push(error) };
+  await closing.shutdown();
+  assert.deepStrictEqual(closing.stopped, [failure, ...STOPPED]);
+});
 
 test('shutdown - work inside the grace period completes', async () => {
   const closing = createClosing();

@@ -6,22 +6,10 @@ const http = require('node:http');
 
 const { Metacom } = require('metacom');
 const {
-  sleep,
-  result,
+  untilState,
   requestStop,
   withApp,
 } = require('./helpers/services-harness.js');
-
-const untilState = async (port, check) => {
-  const limit = Date.now() + 3000;
-  let state = null;
-  while (Date.now() < limit) {
-    state = (await result(port, 'svc/state')).result;
-    if (check(state)) return state;
-    await sleep(25);
-  }
-  return state;
-};
 
 const connect = async (port) => {
   const metacom = await Metacom.connect(`ws://127.0.0.1:${port}/api`);

@@ -9,8 +9,10 @@ const { subtle } = globalThis.crypto;
 
 const {
   call,
+  requestStop,
   result,
   sleep,
+  untilState,
   withApp,
 } = require('./helpers/services-harness.js');
 const { readFixture, toSection } = require('./helpers/section.js');
@@ -210,6 +212,42 @@ const fails = async (metacom, code) => {
 const open = (port, options) =>
   Metacom.connect(`ws://127.0.0.1:${port}/api`, options);
 
+test('shutdown sends the final sealed WebSocket reply', async () => {
+  const server = await createPair();
+  const client = await createPair();
+  const protect = ['svc/long'];
+  const hook = identityHook(
+    `application.setProtection({
+    identity: { publicKey, privateKey },
+    trusted: ['${client.fingerprint}'],
+  });`,
+    server,
+  );
+  const extra = {
+    ...config({ protect, requireKey: true }),
+    'services.js': toSection({ grace: 0, timeout: 10000 }),
+  };
+  await withApp(
+    async (port, app) => {
+      const metacom = await open(port, sealed(server, client, protect));
+      try {
+        await metacom.load('svc');
+        const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
+        await untilState(port, (state) => state.started.includes(20000));
+        assert.strictEqual(metacom.protection.endpoint.state, 'established');
+        requestStop(app.child);
+        assert.deepStrictEqual(await reply, { aborted: 503 });
+        assert.strictEqual(await app.state.exited, 0, app.state.output);
+      } finally {
+        metacom.close();
+      }
+    },
+    extra,
+    null,
+    { 'lib/keys/start.js': hook },
+  );
+});
+
 test('protection app - sealed calls run with the key of the peer', async () => {
   const server = await createPair();
   const client = await createPair();
@@ -384,19 +422,27 @@ test('protection app - a mismatched function fails start', async () => {
   );
 });
 
-test('protection app - a matching function starts and seals', async () => {
+test('identity factory runs once at startup and per handshake', async () => {
   const server = await createPair();
   const client = await createPair();
-  const body = `application.setProtection({
-    identity: async () => ({ publicKey, privateKey }),
+  const body = `let reads = 0;
+  application.register('keys', { reads: async () => reads });
+  application.setProtection({
+    identity: async () => {
+      reads++;
+      return { publicKey, privateKey };
+    },
     trusted: ['${client.fingerprint}'],
   });`;
   const hook = identityHook(body, server);
   await withProtection(hook, { protect: PROTECT }, async (port) => {
+    const reads = async () => (await result(port, 'keys/reads')).result;
+    assert.strictEqual(await reads(), 1);
     const metacom = await open(port, sealed(server, client));
     try {
       await metacom.load('shut');
       assert.strictEqual((await metacom.api.shut.who()).sealed, true);
+      assert.strictEqual(await reads(), 2);
     } finally {
       metacom.close();
     }

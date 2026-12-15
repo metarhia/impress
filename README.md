@@ -16,8 +16,9 @@ HTTP and WebSocket, and validates API data and configuration with MetaSchema.
 ## Quick start
 
 Use Node.js 22 or later. While testing this branch, use Metacom
-[xxii-unified](https://github.com/metarhia/metacom/pull/573) in the application
-as well. Impress loads the application's copy first. For development in
+[xxii-unified](https://github.com/metarhia/metacom/pull/573) from commit
+`6e70f6f` or later on both the server and the client. Impress loads the
+application's copy first. Rebuild any bundled clients. For development in
 this repository, run `npm ci --allow-git=root` to install the direct Git
 dependency with npm 12, followed by `npm test`.
 
@@ -176,8 +177,11 @@ that outer deadline. Impress waits for handlers before closing listeners,
 connections, domain modules, storage and libraries. A handler that ignores
 its signal can delay shutdown until the main process forces exit.
 
-A connection can close while Metacom is still sealing the final reply.
-If a write loses its reply, check the stored result before retrying it.
+Before closing the listener, Impress gives Metacom the remaining time in
+`lifecycle.stop` to seal pending replies and finish local writes. If that
+wait expires, Impress logs a warning and continues shutdown. The client
+can still disconnect before receiving a reply. Check the stored result
+before retrying a write whose outcome is unknown.
 
 ## Protection of connections
 
@@ -237,13 +241,11 @@ application.setProtection({
   registration stays behind `application.worker.owner`, but the identity must
   be available on every server thread, so it can not live only in the owner's
   storage.
-- Impress checks every identity that holds a `privateKey` before the
-  listener opens a port: the private key signs a label of Impress and the
-  public key verifies it. A mismatched pair, or a public key that is not
-  extractable (every handshake sends it), fails start with a `TypeError`.
-  A function identity is called once at start and each identity it returns is
-  checked once. An identity with a `sign` hook is not probed, because a hook
-  may refuse other inputs; Metacom checks its signatures at every handshake.
+- Metacom checks the key pair before the listener opens a port. A mismatched
+  pair or a public key that cannot be exported fails startup. Metacom calls
+  an identity factory once at startup and again for each handshake. A custom
+  `sign` hook signs only real handshake transcripts. Metacom verifies each
+  signature against the current public key.
 
 A method is protected when `config/protection.js` lists its unit or
 `unit/method`, or when it is registered with `protect`:

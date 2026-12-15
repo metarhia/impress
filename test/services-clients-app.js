@@ -5,7 +5,12 @@ const assert = require('node:assert');
 
 const { Metacom } = require('metacom');
 const { toSection } = require('./helpers/section.js');
-const { sleep, result, withApp } = require('./helpers/services-harness.js');
+const {
+  sleep,
+  result,
+  untilState,
+  withApp,
+} = require('./helpers/services-harness.js');
 
 const BIG = { concurrency: 8, size: 8, timeout: 500 };
 
@@ -20,16 +25,8 @@ const connect = async (port) => {
   return metacom;
 };
 
-const untilStarted = async (port, count) => {
-  const limit = Date.now() + 3000;
-  let state = null;
-  while (Date.now() < limit) {
-    state = (await result(port, 'svc/state')).result;
-    if (state.started.length >= count) return state;
-    await sleep(25);
-  }
-  throw new Error(`only ${state.started.length} calls started`);
-};
+const untilStarted = (port, count) =>
+  untilState(port, (state) => state.started.length >= count);
 
 // Opens a call the server keeps until the caller cancels it
 const hold = (metacom, controller) => {

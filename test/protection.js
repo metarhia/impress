@@ -4,8 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { application, prepare } = require('./helpers/services.js');
 const { metarhia } = require('../lib/deps.js');
-const { readProtection, checkGivenIdentity } = require('../lib/protection.js');
-const { createServerPolicy } = require('../lib/protection.js');
+const { readProtection, createServerPolicy } = require('../lib/protection.js');
 
 const { subtle } = globalThis.crypto;
 const ALGORITHM = { name: 'Ed25519' };
@@ -26,20 +25,6 @@ test('startup refuses an incompatible application Metacom', async () => {
     metacom.Context = Context;
   }
 });
-
-// Records what the keys of this process sign
-const spySign = () => {
-  const calls = [];
-  const original = subtle.sign;
-  subtle.sign = function sign(...args) {
-    calls.push(Buffer.from(args[2]).toString('latin1'));
-    return original.apply(this, args);
-  };
-  const restore = () => {
-    delete subtle.sign;
-  };
-  return { calls, restore };
-};
 
 test('setProtection - keeps keys and callbacks before the server', async () => {
   prepare();
@@ -126,9 +111,11 @@ test('setProtection - the sandbox exposes it', () => {
   assert.ok(application.protection);
 });
 
-test('readProtection - an identity function is kept as given', () => {
+test('server policy passes the identity factory to Metacom unchanged', () => {
   const identity = async () => null;
-  assert.strictEqual(readProtection({ identity }).identity, identity);
+  const given = readProtection({ identity });
+  const policy = createServerPolicy({}, given, () => false);
+  assert.strictEqual(policy.identity, identity);
 });
 
 test('readProtection keeps the callback and keys it validated', () => {
@@ -185,105 +172,4 @@ test('server policy - an identity object goes to Metacom as is', async () => {
   const given = readProtection({ identity: { publicKey, privateKey } });
   const policy = createServerPolicy({}, given, () => false);
   assert.strictEqual(policy.identity, given.identity);
-});
-
-test('identity - a matching pair passes, a mismatched one fails', async () => {
-  const first = await createPair();
-  const second = await createPair();
-  const { publicKey, privateKey } = first;
-  await checkGivenIdentity({ publicKey, privateKey });
-  const mismatched = { publicKey, privateKey: second.privateKey };
-  await assert.rejects(checkGivenIdentity(mismatched), /does not match/);
-  const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' };
-  const pair = await subtle.generateKey(ecdsa, true, USAGES);
-  await checkGivenIdentity(pair);
-  const crossed = { publicKey, privateKey: pair.privateKey };
-  await assert.rejects(checkGivenIdentity(crossed), /does not match/);
-  const broken = { publicKey: 'key', privateKey };
-  await assert.rejects(checkGivenIdentity(broken), /does not match/);
-});
-
-test('identity - a public key that does not export fails', async () => {
-  const { publicKey, privateKey } = await createPair();
-  const spki = await subtle.exportKey('spki', publicKey);
-  const closed = await subtle.importKey('spki', spki, ALGORITHM, false, [
-    'verify',
-  ]);
-  const identity = { publicKey: closed, privateKey };
-  await assert.rejects(checkGivenIdentity(identity), /must be extractable/);
-});
-
-test('identity - the probe signs a label no handshake can use', async () => {
-  const { publicKey, privateKey } = await createPair();
-  const spy = spySign();
-  try {
-    await checkGivenIdentity({ publicKey, privateKey });
-  } finally {
-    spy.restore();
-  }
-  assert.strictEqual(spy.calls.length, 1);
-  const [label] = spy.calls;
-  assert.ok(!label.startsWith('metacom/1 initiator'));
-  assert.ok(!label.startsWith('metacom/1 responder'));
-  assert.ok(label.length !== 'metacom/1 responder'.length + 32);
-});
-
-test('identity - a signing hook is not probed', async () => {
-  const { publicKey } = await createPair();
-  const other = await createPair();
-  let signed = 0;
-  const sign = async () => {
-    signed++;
-    return new Uint8Array(64);
-  };
-  const spy = spySign();
-  try {
-    await checkGivenIdentity({ publicKey, sign });
-    await checkGivenIdentity({ publicKey: other.publicKey, sign });
-  } finally {
-    spy.restore();
-  }
-  assert.strictEqual(signed, 0);
-  assert.strictEqual(spy.calls.length, 0);
-});
-
-test('identity - no identity and a null identity pass', async () => {
-  await checkGivenIdentity(null);
-  await checkGivenIdentity(undefined);
-  await checkGivenIdentity(async () => null);
-});
-
-test('identity - a function is asked once, probed per key', async () => {
-  const first = await createPair();
-  const second = await createPair();
-  const { publicKey } = first;
-  const good = { publicKey, privateKey: first.privateKey };
-  const bad = { publicKey, privateKey: second.privateKey };
-  let asked = 0;
-  const given = async () => {
-    asked++;
-    return good;
-  };
-  await checkGivenIdentity(given);
-  assert.strictEqual(asked, 1);
-  await assert.rejects(
-    checkGivenIdentity(async () => bad),
-    /does not match/,
-  );
-  const policy = createServerPolicy(
-    {},
-    readProtection({ identity: given }),
-    () => false,
-  );
-  const spy = spySign();
-  try {
-    assert.strictEqual(await policy.identity(), good);
-    assert.strictEqual(await policy.identity(), good);
-  } finally {
-    spy.restore();
-  }
-  assert.strictEqual(spy.calls.length, 0);
-  const wrapped = readProtection({ identity: async () => bad });
-  const refused = createServerPolicy({}, wrapped, () => false);
-  await assert.rejects(refused.identity(), /does not match/);
 });
