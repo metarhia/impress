@@ -63,8 +63,22 @@ main().catch(console.error);
 
 ## Configuration
 
-Application settings are files in `application/config`: `network.js`,
-`lifecycle.js`, `scheduler.js`, `workers.js`, and `server.js`.
+Put application settings in `application/config`. The required sections are
+`log.js`, `network.js`, `lifecycle.js`, `scheduler.js`, `workers.js` and
+`sessions.js`. See [sample settings](test/config). MetaSchema checks
+each section before workers start. Omit optional fields or set them to
+`undefined`. An explicit `null` or an unknown field fails validation with
+its full path, such as `services.units.chat.methods.send.timeout`. Impress
+also checks port ownership, available protocols and limits shared between
+sections.
+
+For an HTTP and WebSocket server, add `application/config/server.js`.
+
+```js
+({
+  api: { host: '127.0.0.1', ports: [8000], protocols: ['http/1.1'] },
+});
+```
 
 `server.js` holds server groups. Each `ports` entry is one thread, and an
 entry may be an array of ports. `protocols` are ALPN ids. `http/1.1` and `h2`

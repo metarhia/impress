@@ -15,7 +15,8 @@ const { MetacomPeer } = require('metacom');
 const { Planner } = require('./lib/planner.js');
 const { WorkerPool, runOnPool } = require('./lib/pool.js');
 const configLib = require('./lib/config.js');
-const { collectConfigErrors, loadProviders, planThreads } = configLib;
+const { collectConfigErrors, planThreads } = configLib;
+const { loadProviders, copyWarnings } = configLib;
 
 const PATH = process.cwd();
 const WORKER_PATH = path.join(__dirname, 'lib/worker.js');
@@ -127,8 +128,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
 };
 
 const validateConfig = async (config, discovered) => {
-  const root = __dirname;
-  const messages = await collectConfigErrors(config, root, discovered);
+  const messages = collectConfigErrors(config, discovered);
   for (let i = 0; i < messages.length; i++) {
     impress.console.error(messages[i]);
   }
@@ -154,6 +154,8 @@ const loadApplication = async (dir, master, discovered) => {
     logger.on('error', logError('Logger'));
     if (logger.active) impress.console = logger.console;
     impress.logger = logger;
+    const warnings = copyWarnings(PATH);
+    for (const text of warnings) impress.console.warn(text);
     const tasksPath = path.join(dir, 'tasks');
     const tasksConfig = config.scheduler;
     impress.planner = await new Planner(tasksPath, tasksConfig, impress);

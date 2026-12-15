@@ -9,17 +9,45 @@
   has a `name` field of its own. It is the name of its class, stands in the log
   instead of `Error` and appears when the error is written as JSON. See the
   changelog of Metautil for the rest.
+- Log one warning at the start for a Metautil or Metacom that the application
+  has beside that of Impress, with both versions, their places and the entry of
+  `overrides` that leaves one copy.
+- Breaking: refuse to start when `cors.origin` of a server group is neither
+  `'*'` nor one origin as a browser sends it, in lower case and without a path
+  or a default port. An empty text admitted every page before.
+- Refuse an origin with a character outside of visible ASCII in `origins`
+  and `cors.origin`, and a `cors.origin` with an own scheme that is not in
+  lower case. No API call over HTTP got a reply when `cors.origin` had such a
+  character.
 - Breaking: a job of `application.invoke` or the scheduler names a function in
   `lib`, `domain`, `db`, `bus` or `api` that is an own property of its module,
   and its `args` are an object. Other names, such as `node.os.hostname`, are
   not found.
+- Breaking: `sessions.js` needs a `length` of at least 36, at least 16
+  different `characters` and a `secret` that is not empty. The built-in
+  provider throws when the settings give no token.
 - Start an exclusive job only when the shared jobs of its worker have ended,
   and no other job beside it. A shared job that outlives its timeout also
   holds its worker.
+- Refuse `sessions.expire` unless it is zero or a positive integer, and
+  `workers.wait` and `workers.timeout` that overflow a timer together.
+- Breaking: remove the settings that nothing read: `sid`, `regenerate`,
+  `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
+  `cache.js` and the section `scale.js`, which is now ignored. A config
+  that still sets the fields fails validation.
+- Remove `metarhia.config` from the types. Application code never had it.
 - Remove the dependency `js-yaml`, which Impress did not use. An application
   that uses it lists it in its own `package.json`.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
+- Validate server groups, queues, services, cache settings and protection
+  using MetaSchema. Check provider availability, owner uniqueness and
+  cross-section limits before startup.
+- Count only the groups that start a protocol provider in `thread.index`
+  and `thread.count` of its context. A redirect group that lists the protocol
+  was counted, like a member that never starts.
+- Breaking: refuse to start when a balance or redirect group lists a
+  protocol other than `http/1.1` and `h2`. Nothing served it there.
 - Load only the packages of Metarhia in threads that redirect or run a
   protocol provider. Name a package that can not be loaded once.
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
