@@ -15,7 +15,6 @@ const makeOptions = (port = 0) => ({
   port,
   host: '127.0.0.1',
   timeouts: { bind: 100 },
-  retry: 3,
 });
 
 test('lib/balancer - should create balancer with http server', () => {

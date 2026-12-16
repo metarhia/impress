@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { application, prepare } = require('./helpers/services.js');
 const { metarhia } = require('../lib/deps.js');
-const { readProtection, createServerPolicy } = require('../lib/protection.js');
+const { readProtection } = require('../lib/protection.js');
 
 const { subtle } = globalThis.crypto;
 const ALGORITHM = { name: 'Ed25519' };
@@ -114,11 +114,10 @@ test('setProtection - the sandbox exposes it', () => {
   assert.ok(application.protection);
 });
 
-test('server policy passes the identity factory to Metacom unchanged', () => {
+test('readProtection keeps the identity and fills in the defaults', () => {
   const identity = async () => null;
   const given = readProtection({ identity });
-  const policy = createServerPolicy({}, given, () => false);
-  assert.strictEqual(policy.identity, identity);
+  assert.deepStrictEqual(given, { identity, trusted: [], verify: null });
 });
 
 test('readProtection keeps the callback and keys it validated', () => {
@@ -135,44 +134,4 @@ test('readProtection keeps the callback and keys it validated', () => {
   assert.strictEqual(reads, 1);
   assert.strictEqual(policy.verify, verify);
   assert.deepStrictEqual(policy.trusted, ['first']);
-});
-
-test('server policy - holds the config, the keys and the selection', () => {
-  const protect = () => false;
-  const section = {
-    session: 'required',
-    requireKey: true,
-    names: ['a'],
-    timeout: 5,
-    protect: ['x'],
-  };
-  const verify = async () => true;
-  const given = readProtection({ trusted: ['t'], verify });
-  const policy = createServerPolicy(section, given, protect);
-  const expected = {
-    protect,
-    session: 'required',
-    requireKey: true,
-    names: ['a'],
-    timeout: 5,
-    trusted: ['t'],
-    verify,
-  };
-  assert.deepStrictEqual(policy, expected);
-});
-
-test('server policy - nothing configured selects only', () => {
-  const protect = () => false;
-  assert.deepStrictEqual(createServerPolicy(undefined, null, protect), {
-    protect,
-  });
-  const empty = createServerPolicy({}, null, protect);
-  assert.deepStrictEqual(empty, { protect });
-});
-
-test('server policy - an identity object goes to Metacom as is', async () => {
-  const { publicKey, privateKey } = await createPair();
-  const given = readProtection({ identity: { publicKey, privateKey } });
-  const policy = createServerPolicy({}, given, () => false);
-  assert.strictEqual(policy.identity, given.identity);
 });

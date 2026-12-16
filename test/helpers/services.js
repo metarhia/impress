@@ -3,7 +3,7 @@
 const wt = require('node:worker_threads');
 const cwd = process.cwd();
 
-const thread = { application: true };
+const thread = { application: true, providers: [] };
 wt.workerData = { id: 1, kind: 'server', root: cwd, path: cwd, thread };
 
 const { delay } = require('metautil');

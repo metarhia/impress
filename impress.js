@@ -55,10 +55,6 @@ const logError = (type) => (caught) => {
   if (impress.initialization) exit('Can not start Application server', 1);
 };
 
-const sendAll = (app, unit, name, data) => {
-  for (const link of app.links.values()) link.send(unit, name, data);
-};
-
 const threadUnits = (app, worker, kind) => ({
   thread: {
     started: async () => {
@@ -68,7 +64,7 @@ const threadUnits = (app, worker, kind) => ({
       clearTimeout(impress.startTimer);
       impress.initialization = false;
       impress.console.info(`App started: ${app.path}`);
-      sendAll(app, 'thread', 'ready', {});
+      for (const link of app.links.values()) link.send('thread', 'ready', {});
     },
     terminate: async ({ code }) => {
       process.emit('TERMINATE', code);
@@ -86,8 +82,8 @@ const threadUnits = (app, worker, kind) => ({
 
 const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   const { port1, port2 } = new MessageChannel();
-  const { root } = app;
-  const workerData = { id, kind, root, path: app.path, thread, port: port2 };
+  const { path: dir } = app;
+  const workerData = { id, kind, root: PATH, path: dir, thread, port: port2 };
   const execArgv = [...process.execArgv, `--test-reporter=${REPORTER_PATH}`];
   const transferList = [port2];
   const trackUnmanagedFds = true;
@@ -161,7 +157,7 @@ const loadApplication = async (dir, master, discovered) => {
   const threads = new Map();
   const pool = new Pool({ timeout: workers.wait });
   const links = new Map();
-  const app = { root: PATH, path: dir, config, threads, pool, links, ready: 0 };
+  const app = { path: dir, config, threads, pool, links, ready: 0 };
   const known = discovered.providers;
   const planned = planThreads(config.server, config.network, known);
   for (let i = 0; i < planned.length; i++) {
@@ -170,8 +166,7 @@ const loadApplication = async (dir, master, discovered) => {
     const kind = front ? 'balancer' : 'server';
     await startWorker(app, kind, thread);
   }
-  const poolSize = workers.pool || 0;
-  for (let i = 0; i < poolSize; i++) await startWorker(app, 'worker', null);
+  for (let i = 0; i < workers.pool; i++) await startWorker(app, 'worker', null);
   impress.applications.set(dir, app);
 };
 
