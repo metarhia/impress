@@ -74,6 +74,7 @@ export interface Application extends EventEmitter {
   schemas: Schemas;
   scheduler: Scheduler;
   mode: string;
+  // An unversioned unit uses its highest version with methods
   introspect: (units: Array<string>) => Promise<object>;
   invoke: (target: InvokeTarget) => Promise<unknown>;
   on(event: 'loading', listener: Listener): this;

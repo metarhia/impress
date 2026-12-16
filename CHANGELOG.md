@@ -2,12 +2,28 @@
 
 ## [Unreleased]
 
+- Breaking: refuse to start when a file of `schemas`, `lib`, `db`, `bus` or
+  `domain` fails to load or its `start` hook is not an async function. The
+  application started without them before. All broken files are reported at
+  once. A broken file in `api` still leaves the rest of the application
+  working.
+- Replace all methods of a changed API file in one step. Methods that the
+  new version does not have are gone, methods of other files stay, and a
+  broken version leaves the last valid one. Overlapping reads of a file and
+  reads that end after its deletion no longer bring old code back.
+- Do not fall back to an older version of an API unit while a file of the
+  newer one is broken. Report unknown plugins and empty API files as errors.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
 - Breaking: remove the settings that nothing read: `sid`, `regenerate`,
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
   that still sets the fields fails validation.
+- Load the other files of a directory when one file of `api`, `lib`, `db`,
+  `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
+- Use the highest API version with methods for unversioned calls,
+  discovery and internal names as watched files disappear and return.
+  Remove empty versions, signatures and units.
 - Validate server groups, queues and cache settings using MetaSchema. Check
   provider availability and repeated ports before startup.
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
@@ -18,6 +34,9 @@
   path; those signals terminate the process without running handlers
 - Index IP addresses from a certificate, and apply certificate folders in
   sorted order so one name keeps a stable certificate
+- Pool workers no longer load `static` and `cert`
+- Give application code the loaded `schemas` instead of `null`. Keep the model
+  when a directory is added to `schemas`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

@@ -29,6 +29,7 @@ module.exports = [
         DomainError: true,
         metarhia: true,
         node: true,
+        schemas: true,
       },
     },
   },

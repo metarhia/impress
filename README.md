@@ -55,6 +55,31 @@ const main = async () => {
 main().catch(console.error);
 ```
 
+The directory `api/math` is version 1 and `api/math.2` is version 2.
+Unversioned calls, discovery and the internal methods of `api.math` use
+the highest version that has methods. Removing its last method brings
+back the previous version. When files return, the first method makes that
+version available again.
+
+## Broken files
+
+Files in `schemas`, `lib`, `db`, `bus` and `domain` are code that the whole
+application shares, such as the code that opens the storage. A file that
+fails to load there stops the start with code 1 before any start hook runs.
+So does a `start` hook that is not an async function or that fails. Impress
+still loads the other files first and reports every broken one.
+
+A broken file in `api` only makes its own methods unavailable. They answer
+404, and an unversioned call does not fall back to an older version of the
+unit while the file is broken. Files that can not be read in `static` and
+`resources` are logged and skipped.
+
+While the server runs, a changed file replaces the previous one only when
+it has loaded. If it is broken, Impress logs the error and the last valid
+version stays. A new version of an API file takes its old methods away in
+the same step, including those it no longer has. Start hooks do not run
+again after a change.
+
 ## Configuration
 
 Put application settings in `application/config`. The required sections are
