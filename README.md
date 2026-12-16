@@ -96,11 +96,13 @@ includes exceptions with a code of their own that are not made with the
 `Error` of the application (the one of Metautil), such as a `DOMException`, a
 timeout of `node:dns`, an error of a database driver, or one that
 `application.invoke` or another server has answered. Catch such an error and
-return or throw your own to tell the client about it.
+return or throw your own to tell the client about it. Only a job that runs out
+of `workers.timeout` is answered 408 without that, like a method.
 
-A method can go on after its caller got 408, and a browser may send an HTTP
-request again that was answered with this status. For work that must not be
-done twice, take a key from the client and keep it with the result.
+A method or a job can go on after its caller got 408, and a browser may send
+an HTTP request again that was answered with this status. For work that must
+not be done twice, take a key from the client and keep it with the result, or
+catch the timeout of the job and return an error of your own.
 
 ```js
 ({
@@ -445,7 +447,25 @@ Every thread talks to the main thread over its own metacom link: a
 thread serves `thread` (start and test exit), `planner` (scheduler tasks),
 and `pool` (`application.invoke`, routed to a pool worker and released when
 the call settles); threads serve `thread/stop` and, with application code,
-`pool/run`. A `thread/ready` event tells threads that all of them started.
+`pool/run` and `pool/idle`. A job that ignores its signal outlives its
+reply, so it holds its worker until `pool/idle` tells that it has ended, or
+the worker has been replaced. A `thread/ready` event tells threads that all
+of them started.
+
+A worker runs any number of shared jobs at once, or one job with
+`exclusive: true` alone. An exclusive job claims the worker with the fewest
+jobs, which takes no new ones from then on, and starts when those have
+ended. `workers.wait` limits this wait too. A job that waits for the result
+of an exclusive job occupies its own worker, so it needs a second one.
+
+If the pool cannot supply a worker in time, `application.invoke` rejects
+with `ENOTHREAD`. A job of `application.invoke` or of the scheduler is
+called as `handler(args, context)`. `context.signal` aborts with `ETIMEOUT`
+after `workers.timeout` and with code 503 when shutdown has given it the `grace`
+of `services.js`. Shutdown refuses new jobs and waits for running ones like
+for method calls. A module's `stop` hook can return a plain value or a
+promise. If it throws or the promise rejects, Impress logs the error and
+continues with the other hooks, storage and the logger.
 
 ## TODO list
 

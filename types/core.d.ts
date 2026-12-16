@@ -22,6 +22,7 @@ export interface Scheduler {
 export interface InvokeTarget {
   method: string;
   args: object;
+  // Runs alone on its worker, after the jobs that run there have ended
   exclusive?: boolean;
 }
 
@@ -92,6 +93,7 @@ export interface Application extends EventEmitter {
   scheduler: Scheduler;
   // An unversioned unit uses its highest version with methods
   introspect: (units: Array<string>) => Promise<object>;
+  // Rejects with ENOTHREAD if the pool cannot supply a worker
   invoke: (target: InvokeTarget) => Promise<unknown>;
   register(
     unit: string,

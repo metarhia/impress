@@ -8,11 +8,12 @@ const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { Pool, isError } = require('metautil');
+const { isError } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
-const { Planner, runOnPool } = require('./lib/planner.js');
+const { Planner } = require('./lib/planner.js');
+const { WorkerPool, runOnPool } = require('./lib/pool.js');
 const configLib = require('./lib/config.js');
 const { collectConfigErrors, loadProviders, planThreads } = configLib;
 
@@ -62,8 +63,8 @@ const sendAll = (app, unit, name, data) => {
 const threadUnits = (app, worker, kind) => ({
   thread: {
     started: async () => {
+      if (kind === 'worker') app.pool.add(worker);
       app.ready++;
-      if (kind === 'worker') app.pool.release(worker);
       if (app.threads.size !== app.ready) return;
       clearTimeout(impress.startTimer);
       impress.initialization = false;
@@ -86,8 +87,8 @@ const threadUnits = (app, worker, kind) => ({
 
 const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   const { port1, port2 } = new MessageChannel();
-  const { root } = app;
-  const workerData = { id, kind, root, path: app.path, thread, port: port2 };
+  const { path: dir } = app;
+  const workerData = { id, kind, root: PATH, path: dir, thread, port: port2 };
   const execArgv = [...process.execArgv, `--test-reporter=${REPORTER_PATH}`];
   const transferList = [port2];
   const trackUnmanagedFds = true;
@@ -100,12 +101,13 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
     const name = names[i];
     link.register(name, units[name]);
   }
+  // A link closes before its worker exits
+  link.once('close', () => {
+    app.links.delete(worker);
+    app.pool.remove(worker);
+  });
   await link.open();
   app.links.set(worker, link);
-  if (kind === 'worker') {
-    app.pool.add(worker);
-    await app.pool.capture();
-  }
   app.threads.set(id, worker);
 
   worker.on('error', (error) => {
@@ -113,7 +115,6 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   });
 
   worker.on('exit', (code) => {
-    app.links.delete(worker);
     link.close();
     if (code !== 0) startWorker(app, kind, thread, id);
     else app.threads.delete(id);
@@ -159,9 +160,9 @@ const loadApplication = async (dir, master, discovered) => {
   }
   const workers = config.workers;
   const threads = new Map();
-  const pool = new Pool({ timeout: workers.wait });
+  const pool = new WorkerPool({ size: workers.pool, timeout: workers.wait });
   const links = new Map();
-  const app = { root: PATH, path: dir, config, threads, pool, links, ready: 0 };
+  const app = { path: dir, config, threads, pool, links, ready: 0 };
   const known = discovered.providers;
   const planned = planThreads(config.server, config.network, known);
   for (let i = 0; i < planned.length; i++) {

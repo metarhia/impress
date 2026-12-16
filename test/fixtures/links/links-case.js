@@ -39,7 +39,13 @@
     assert.strictEqual(fulfilled.length, 2);
     const rejected = results.find((item) => item.status === 'rejected');
     assert.match(rejected.reason.message, /No thread available/);
+    assert.strictEqual(rejected.reason.code, 'ENOTHREAD');
     assert.strictEqual(await slow(10), 10);
+
+    // One of two calls needs the worker started after the crash
+    await assert.rejects(call('lib.fixture.crash', {}), /Link closed/);
+    const replaced = await Promise.all([slow(1000), slow(1000)]);
+    assert.deepStrictEqual(replaced, [1000, 1000]);
 
     const file = node.path.join(process.cwd(), 'ticks.txt');
     const task = { name: 'fixture-tick', every: '1s' };

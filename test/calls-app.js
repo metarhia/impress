@@ -104,16 +104,41 @@ const GUARD = `async () => {
   });
 };`;
 
+const JOBS = `({
+  work: async () => 'job done',
+  tick: async ({ file }) => {
+    await node.fs.promises.appendFile(file, '.');
+  },
+});`;
+
+const TICKS = `node.path.join(process.cwd(), 'ticks.txt')`;
+
+// Pool threads have no server to register the services of the harness
 const GUARD_FILES = {
+  'lib/svc/start.js': 'async () => {};',
   'lib/guard/start.js': GUARD,
+  'lib/jobs.js': JOBS,
   'api/guarded/denied.js': method(`return 'ran';`),
   'api/guarded/named.js': method(`return 'ran';`),
   'api/guarded/thrown.js': method(`return 'ran';`),
   'api/guarded/other.js': method(`return 'ran';`),
   'api/guarded/open.js': method(`return 'ran';`),
+  'api/guarded/pool.js': method(
+    `return application.invoke({ method: 'lib.jobs.work', args: {} });`,
+  ),
+  'api/guarded/schedule.js': method(`
+    const task = { name: 'guarded', every: '1s', run: 'lib.jobs.tick' };
+    return application.scheduler.add({ ...task, args: { file: ${TICKS} } });
+  `),
+  'api/guarded/ticks.js': method(`
+    const text = await node.fs.promises.readFile(${TICKS}, 'utf8')
+      .catch(() => '');
+    return text.length;
+  `),
 };
 
 test('calls app - the guard answers before the method', async () => {
+  const workers = { 'workers.js': toSection({ ...app.WORKERS, pool: 1 }) };
   const check = async (port, running) => {
     const denied = await readError(port, 'guarded/denied');
     assert.deepStrictEqual(denied, {
@@ -131,8 +156,53 @@ test('calls app - the guard answers before the method', async () => {
     assert.deepStrictEqual(other, { ...hidden, code: 500 });
     const open = await call(port, 'guarded/open');
     assert.strictEqual(JSON.parse(open.text).result, 'ran');
+    // Jobs of other threads do not pass the guard of the application
+    const pool = await call(port, 'guarded/pool');
+    assert.strictEqual(JSON.parse(pool.text).result, 'job done');
+    await call(port, 'guarded/schedule');
+    const ticked = async () => {
+      const reply = await call(port, 'guarded/ticks');
+      return JSON.parse(reply.text).result > 0;
+    };
+    assert.ok(await app.until(ticked, 5000, 100), running.state.output);
   };
-  await withApp(check, {}, undefined, GUARD_FILES);
+  await withApp(check, workers, undefined, GUARD_FILES);
+});
+
+const JOB_FILES = {
+  'lib/svc/start.js': 'async () => {};',
+  'lib/jobs.js': `({
+    slow: async () => metarhia.metautil.delay(300),
+    dns: async () => {
+      const error = new TypeError('${SECRET}');
+      throw Object.assign(error, { code: 'ETIMEOUT', syscall: 'queryA' });
+    },
+    forged: async () => {
+      const text = 'Timeout of 50ms reached by /srv/storage';
+      throw Object.assign(new TypeError(text), { code: 'ETIMEOUT' });
+    },
+  });`,
+  'api/job/run.js': method(
+    `return application.invoke({ method: 'lib.jobs.' + args.job, args: {} });`,
+  ),
+};
+
+test('calls app - a job that runs out of time is answered 408', async () => {
+  const settings = { ...app.WORKERS, pool: 1, timeout: 50 };
+  const workers = { 'workers.js': toSection(settings) };
+  const check = async (port, running) => {
+    const slow = await readError(port, 'job/run', { job: 'slow' });
+    const message = 'Timeout of 50ms reached';
+    assert.deepStrictEqual(slow, { status: 408, message, code: 408 });
+    // Another error with the code of a timeout can tell about the host
+    const hidden = { message: 'Internal Server Error', code: 500 };
+    for (const job of ['dns', 'forged']) {
+      const reply = await readError(port, 'job/run', { job });
+      assert.deepStrictEqual(reply, { status: 500, ...hidden }, job);
+    }
+    assert.ok(await logged(running, SECRET), running.state.output);
+  };
+  await withApp(check, workers, undefined, JOB_FILES);
 });
 
 test('calls app - a failing limit key refuses the call with 503', async () => {

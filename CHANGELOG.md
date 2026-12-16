@@ -10,7 +10,8 @@
   code. Other exceptions with a numeric code, such as a `DOMException` or an
   error of a driver, are answered 500 like those without one. So are those
   with the code `ETIMEOUT` or `EPROTECTION` that Metacom has not made, such as
-  a timeout of `node:dns`.
+  a timeout of `node:dns`. A job of `application.invoke` that runs out of time
+  is answered 408, like a method.
 - Tell an error that a method or the guard returns from data by its type. An
   object with the fields of an error is a result and is checked by `returns`.
   The class of an error can have any name.
@@ -39,8 +40,13 @@
 - Do not fall back to an older version of an API unit while a file of the
   newer one is broken. Report unknown plugins, empty API files and wrong
   values of `timeout` and `queue` in API files as errors.
+- Start an exclusive job only when the shared jobs of its worker have ended,
+  and no other job beside it. A shared job that outlives its timeout also
+  holds its worker.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
+- If the pool has no worker in time, `application.invoke` rejects with
+  `ENOTHREAD`.
 - Answer an exception thrown by a method, its `validate` or a registered
   service with 500 and the status text unless it has a numeric code. The
   message and stack stay in the server log. Returned errors, timeouts and
@@ -62,6 +68,10 @@
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
   that still sets the fields fails validation.
+- Run jobs of `application.invoke` and the scheduler under the rules of
+  calls: `handler(args, context)` gets `context.signal`, shutdown refuses
+  new jobs and gives running ones the `grace`, and synchronous functions
+  work.
 - Sign out every open connection of a session deleted from the built-in
   provider.
 - Load the other files of a directory when one file of `api`, `lib`, `db`,
@@ -69,6 +79,8 @@
 - Use the highest API version with methods for unversioned calls,
   discovery and internal names as watched files disappear and return.
   Remove empty versions, signatures and units.
+- Keep an exclusive pool worker until a job that outlived its timeout has
+  ended or the worker was replaced.
 - Add `application.register(unit, methods, { access, protect })` and return a
   cleanup function. Registered services and file methods share discovery,
   execution, cancellation and shutdown. Explicit system methods take priority
@@ -97,6 +109,8 @@
 - Index IP addresses from a certificate, and apply certificate folders in
   sorted order so one name keeps a stable certificate
 - Pool workers no longer load `static` and `cert`
+- Replace a crashed pool worker in the pool. Return the worker after a shared
+  call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
 - Expire sessions of the built-in provider after `sessions.expire` ms without
