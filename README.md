@@ -61,6 +61,34 @@ const main = async () => {
 main().catch(console.error);
 ```
 
+## Broken files
+
+Files in `schemas`, `lib`, `db`, `bus` and `domain` are code that the whole
+application shares. One of them can install the guard or open the storage,
+so a file that fails to load there stops the start with code 1 before any
+start hook runs. So does a `start` hook that is not an async function or
+that fails. Impress still loads the other files first and reports every
+broken one. An application without a guard starts as usual.
+
+A broken file in `api` only makes its own methods unavailable. They answer
+404, and an unversioned call does not fall back to an older version of the
+unit while the file is broken. Files that can not be read in `static` and
+`resources` are logged and skipped.
+
+While the server runs, a changed file replaces the previous one only when
+it has loaded. If it is broken, Impress logs the error and the last valid
+version stays. A new version of an API file takes its old methods away in
+the same step, including those it no longer has. Start hooks do not run
+again after a change. A module in `lib`, `db` or `domain` can have
+`start` and `stop` methods at any depth. A directory can also supply
+`start.js` and `stop.js`. When a module starts, its paired stop method
+stays with that instance across reloads. Impress runs it once on shutdown
+or when the module stays removed for `lifecycle.watch`. In `bus`, files
+named `start.js` and `stop.js` describe remote methods only.
+
+Schemas are the files of the directory `schemas` itself. A directory in it is
+ignored, at the start and when it changes.
+
 ## Configuration
 
 Put application settings in `application/config`. The required sections are

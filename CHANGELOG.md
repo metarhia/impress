@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Stop nested modules on shutdown and removal. Reloading a started module
+  preserves the original stop method and its receiver.
 - Expose camel-case aliases for Node.js modules such as `node.workerThreads`.
 - Breaking: use Metautil 6. Application code gets it as `metarhia.metautil`:
   `delay`, `timeout` and `timeoutify` take whole milliseconds only,
@@ -26,6 +28,11 @@
 - Breaking: `sessions.js` needs a `length` of at least 36, at least 16
   different `characters` and a `secret` that is not empty. The built-in
   provider throws when the settings give no token.
+- Breaking: refuse to start when a file of `schemas`, `lib`, `db`, `bus` or
+  `domain` fails to load or its `start` hook is not an async function. The
+  application started without them before, and so without a guard that such
+  a file would have set. All broken files are reported at once. A broken
+  file in `api` still leaves the rest of the application working.
 - Start an exclusive job only when the shared jobs of its worker have ended,
   and no other job beside it. A shared job that outlives its timeout also
   holds its worker.
@@ -39,9 +46,17 @@
   Encode each path argument as one segment and refuse empty values, `.` and
   `..`. A value with `/`, such as `Europe/Kyiv`, stays one segment. Send
   query parameters with `0` and `false`.
+- Breaking: read schemas from the directory `schemas` itself only. A file in a
+  directory below it was ignored at the start, but came into the model after a
+  change and stayed there when the directory was removed.
 - Remove `metarhia.config` from the types. Application code never had it.
 - Remove the dependency `js-yaml`, which Impress did not use. An application
   that uses it lists it in its own `package.json`.
+- Load the other files of a directory when one file of `api`, `lib`, `db`,
+  `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
+- Ignore files named `.eslint*` and all files of directories with such a name
+  also when they change while the server runs. `api` ran such a file as a unit
+  and logged it as broken, `resources` loaded it.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
 - Validate server groups, queues, services, cache settings and protection
@@ -64,6 +79,8 @@
   sorted order so one name keeps a stable certificate
 - Replace a crashed pool worker in the pool. Return the worker after a shared
   call that had to wait for it. `workers.timeout: 0` sets no time limit
+- Give application code the loaded `schemas` instead of `null`. Keep the model
+  when a directory is added to `schemas`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 
