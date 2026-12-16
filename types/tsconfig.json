@@ -1,9 +1,9 @@
 {
   "compilerOptions": {
     "target": "ESNext",
-    "moduleResolution": "node",
+    "module": "nodenext",
+    "types": ["node"],
     "strict": true,
-    "baseUrl": ".",
     "preserveWatchOutput": true,
     "noEmit": true
   },

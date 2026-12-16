@@ -20,7 +20,7 @@ Use Node.js 22 or later. While testing this branch, use Metacom
 `6e70f6f` or later on both the server and the client. Impress loads the
 application's copy first. Rebuild any bundled clients.
 
-This branch pins MetaSchema `8e7fc7b` for strict records, dictionary keys
+This branch pins MetaSchema `123b84f` for strict records, dictionary keys
 and bounded integers. The published 2.2.2 lacks these declarations.
 Once both Git revisions are available to your checkout, run
 `npm ci --allow-git=root` with npm 12, followed by `npm test`.
