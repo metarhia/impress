@@ -39,6 +39,8 @@
   Support suffix and single byte ranges, limit a range to the file size and
   keep the content type in partial replies. Answer `.404.html`,
   `.virtual.html` and `index.html` files larger than `cache.maxFileSize`
+- Replace a crashed pool worker in the pool. Return the worker after a shared
+  call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

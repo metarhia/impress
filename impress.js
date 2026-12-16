@@ -8,11 +8,12 @@ const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { Pool, isError } = require('metautil');
+const { isError } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
-const { Planner, runOnPool } = require('./lib/planner.js');
+const { Planner } = require('./lib/planner.js');
+const { WorkerPool, runOnPool } = require('./lib/pool.js');
 const configLib = require('./lib/config.js');
 const { collectConfigErrors, loadProviders, planThreads } = configLib;
 
@@ -96,12 +97,14 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
     const name = names[i];
     link.register(name, units[name]);
   }
+  // A link closes before its worker exits
+  link.once('close', () => {
+    app.links.delete(worker);
+    app.pool.remove(worker);
+  });
   await link.open();
   app.links.set(worker, link);
-  if (kind === 'worker') {
-    app.pool.add(worker);
-    await app.pool.capture();
-  }
+  if (kind === 'worker') app.pool.add(worker);
   app.threads.set(id, worker);
 
   worker.on('error', (error) => {
@@ -109,7 +112,6 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   });
 
   worker.on('exit', (code) => {
-    app.links.delete(worker);
     link.close();
     if (code !== 0) startWorker(app, kind, thread, id);
     else app.threads.delete(id);
@@ -155,7 +157,7 @@ const loadApplication = async (dir, master, discovered) => {
   }
   const workers = config.workers;
   const threads = new Map();
-  const pool = new Pool({ timeout: workers.wait });
+  const pool = new WorkerPool({ timeout: workers.wait });
   const links = new Map();
   const app = { path: dir, config, threads, pool, links, ready: 0 };
   const known = discovered.providers;
