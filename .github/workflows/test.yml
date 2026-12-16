@@ -26,6 +26,7 @@ jobs:
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-node-
-      # Temporary while Metacom comes from the xxii-unified branch.
-      - run: npm ci --allow-git=root
+      # Temporary while Metacom and MetaSchema come from Git. npm 11.12 of
+      # Node.js 25 refuses direct Git dependencies with --allow-git=root.
+      - run: npm ci --allow-git=all
       - run: npm test

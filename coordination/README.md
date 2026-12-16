@@ -26,7 +26,7 @@ this repository.
    pass. Keep Impress work together in [#2030](https://github.com/metarhia/impress/pull/2030).
    Switch each Git dependency back to npm in the manifest and lockfile
    once the required capabilities ship. Update the README and remove
-   `--allow-git=root` from CI when the last Git dependency is gone.
+   `--allow-git=all` from CI when the last Git dependency is gone.
 
 Current Metacom reference is [#573](https://github.com/metarhia/metacom/pull/573),
 branch `xxii-unified`, lockfile revision `6e70f6f0b7e10d37e5e33fe4cabea51e9efab002`.
