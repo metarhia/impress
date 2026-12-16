@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const cp = require('node:child_process');
 
@@ -49,4 +50,55 @@ test('lib/cert - exact name wins over a wildcard', () => {
   assert.strictEqual(cert.contextFor('a.b.example.com'), rooted);
   assert.strictEqual(cert.contextFor('example.com'), rooted);
   assert.strictEqual(cert.contextFor('notexample.com'), null);
+});
+
+const KEY_ARGS = '-newkey rsa:2048 -nodes -days 1';
+
+const writeCert = (dir, names) => {
+  fs.mkdirSync(dir, { recursive: true });
+  const alt = names.map((name) => `DNS:${name}`).join(',');
+  const args = `-keyout key.pem -out cert.pem -subj /CN=${names[0]}`;
+  const command = `openssl req -x509 ${KEY_ARGS} ${args}`;
+  const options = { cwd: dir, stdio: 'ignore' };
+  cp.execSync(`${command} -addext subjectAltName=${alt}`, options);
+};
+
+test('lib/cert - stops serving replaced and removed names', async () => {
+  if (WIN) return;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impress-cert-'));
+  const folder = (name) => path.join(dir, 'cert', name);
+  const files = (name) => [
+    path.join(folder(name), 'cert.pem'),
+    path.join(folder(name), 'key.pem'),
+  ];
+  const changes = (name, event) => files(name).map((file) => [file, event]);
+  try {
+    writeCert(folder('a'), ['a.test', 'shared.test']);
+    writeCert(folder('b'), ['b.test', 'shared.test']);
+    writeCert(folder('c'), ['c.test']);
+    const host = createHost({ path: dir, console: { ...quiet, log() {} } });
+    const cert = new Cert('cert', host, { ext: ['pem'] });
+    await cert.load();
+    const first = cert.contextFor('a.test');
+    const second = cert.contextFor('b.test');
+    assert.strictEqual(cert.contextFor('shared.test'), second);
+
+    writeCert(folder('a'), ['new.test', 'shared.test']);
+    await cert.before(changes('a', 'change'));
+    assert.strictEqual(cert.contextFor('a.test'), null);
+    assert.notStrictEqual(cert.contextFor('new.test'), null);
+    assert.notStrictEqual(cert.contextFor('new.test'), first);
+    assert.strictEqual(cert.contextFor('shared.test'), second);
+
+    await cert.before(changes('b', 'delete'));
+    assert.strictEqual(cert.contextFor('b.test'), null);
+    const renewed = cert.contextFor('new.test');
+    assert.strictEqual(cert.contextFor('shared.test'), renewed);
+
+    await cert.before([[folder('c'), 'delete']]);
+    assert.strictEqual(cert.contextFor('c.test'), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

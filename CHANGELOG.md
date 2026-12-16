@@ -47,6 +47,8 @@
   `application: true`. The run passed without any tests
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
+- Stop serving certificate names after their removal or renewal, and cached
+  files of a directory moved out of `static`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

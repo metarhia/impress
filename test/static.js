@@ -209,3 +209,16 @@ test('lib/static - a read error closes the connection', async () => {
   assert.strictEqual(res.destroyed, true);
   assert.match(errors[0], /ENOENT/);
 });
+
+test('lib/static - forgets the files of a moved directory', async () => {
+  const files = { 'static/a/b/file.txt': 'file', 'static/ab.txt': 'other' };
+  await withFiles(files, async (get, place) => {
+    const dir = path.join(place.path, 'a');
+    await fsp.rename(dir, `${place.path}-moved`);
+    place.delete(dir);
+    const moved = await get('/a/b/file.txt');
+    assert.strictEqual(moved.status, 404);
+    const other = await get('/ab.txt');
+    assert.strictEqual(other.text, 'other');
+  });
+});
