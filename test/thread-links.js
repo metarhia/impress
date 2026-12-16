@@ -2,182 +2,74 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { spawn } = require('node:child_process');
 const fsp = require('node:fs/promises');
-const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 
-const { readFixture, toSection } = require('./section.js');
+const app = require('./helpers/app.js');
+const { readFixture, toSection } = require('./helpers/section.js');
 
 const ROOT = path.join(__dirname, '..');
 const IMPRESS = path.join(ROOT, 'impress.js');
-const SHARED = ['scale', 'network', 'lifecycle', 'scheduler', 'sessions'];
-const WIN = process.platform === 'win32';
 const FIXTURE = readFixture('links/fixture.js');
 const LINKS_TEST = readFixture('links/links-case.js');
 const FAILING_TEST = readFixture('links/failing-case.js');
-
-const LOG = {
-  keepDays: 1,
-  writeInterval: 3000,
-  writeBuffer: 65536,
-  toStdout: ['error', 'warn', 'info', 'debug'],
-  toFile: [],
-};
-
-const WORKERS = {
-  pool: 2,
-  wait: 2000,
-  timeout: 3000,
-};
-
-const requestStop = (child, signal) => {
-  if (typeof child.send !== 'function') {
-    child.kill(signal);
-    return;
-  }
-  const sent = child.send('shutdown', (error) => {
-    if (error) child.kill(signal);
-  });
-  if (!sent) child.kill(signal);
-};
-const ESC = String.fromCharCode(27);
-const ANSI = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');
 const RUN_LIMIT_MS = 60000;
 
-const reservePort = () =>
-  new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-
-const serverSource = (port) =>
-  toSection({
-    api: {
-      host: '127.0.0.1',
-      ports: [port],
-      protocols: ['http/1.1'],
-    },
-  });
+const LOG = { ...app.LOG, toStdout: [...app.LOG.toStdout, 'debug'] };
 
 const writeApp = async (lib) => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-links-'));
-  const configDir = path.join(dir, 'config');
-  const libDir = path.join(dir, 'lib');
-  await fsp.mkdir(configDir);
-  await fsp.mkdir(libDir);
-  const pkg = { name: 'fixture', version: '1.0.0' };
-  const text = `${JSON.stringify(pkg, null, 2)}\n`;
-  await fsp.writeFile(path.join(dir, 'package.json'), text);
-  await fsp.writeFile(path.join(dir, '.applications'), '.\n');
-  const from = path.join(__dirname, 'config');
-  for (let i = 0; i < SHARED.length; i++) {
-    const name = `${SHARED[i]}.js`;
-    await fsp.copyFile(path.join(from, name), path.join(configDir, name));
-  }
-  const port = await reservePort();
-  await fsp.writeFile(path.join(configDir, 'log.js'), toSection(LOG));
-  await fsp.writeFile(path.join(configDir, 'workers.js'), toSection(WORKERS));
-  await fsp.writeFile(path.join(configDir, 'server.js'), serverSource(port));
-  const names = Object.keys(lib);
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    await fsp.writeFile(path.join(libDir, name), lib[name]);
-  }
-  return dir;
-};
-
-const plain = (text) => text.replace(ANSI, '');
-
-const spawnApp = (dir, mode) => {
-  const env = { ...process.env, MODE: mode, NODE_TEST_CONTEXT: undefined };
-  const stdio = ['ignore', 'pipe', 'pipe'];
-  if (WIN) stdio.push('ipc');
-  return spawn(process.execPath, [IMPRESS], { cwd: dir, env, stdio });
-};
-
-const collect = (child) => {
-  const state = { output: '' };
-  const onData = (chunk) => {
-    state.output += chunk.toString();
-  };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-  return state;
-};
-
-const untilExit = (child) =>
-  new Promise((resolve) => {
-    const timer = setTimeout(() => child.kill('SIGKILL'), RUN_LIMIT_MS);
-    child.once('close', (code) => {
-      clearTimeout(timer);
-      resolve(code);
-    });
+  const port = await app.reservePort();
+  const api = { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] };
+  return app.writeApp({
+    'config/log.js': toSection(LOG),
+    'config/workers.js': toSection({ ...app.WORKERS, pool: 2 }),
+    'config/server.js': toSection({ api }),
+    'lib/fixture.js': FIXTURE,
+    ...lib,
   });
-
-const untilOutput = (state, text) =>
-  new Promise((resolve, reject) => {
-    const started = Date.now();
-    const check = () => {
-      if (plain(state.output).includes(text)) return void resolve();
-      if (Date.now() - started > RUN_LIMIT_MS) {
-        return void reject(new Error(`No "${text}" in output`));
-      }
-      setTimeout(check, 50);
-    };
-    check();
-  });
+};
 
 const countOf = (text, part) => text.split(part).length - 1;
 
 const runTests = async (lib) => {
   const dir = await writeApp(lib);
   try {
-    const child = spawnApp(dir, 'test');
-    const state = collect(child);
-    const code = await untilExit(child);
-    return { code, output: plain(state.output) };
+    const running = app.spawnApp(dir, 'test');
+    const code = await app.exited(running, RUN_LIMIT_MS);
+    return { code, output: app.plain(running.state.output) };
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await app.removeApp(dir);
   }
 };
 
 test('thread links - invoke, errors, types, pool, scheduler', async () => {
-  const lib = { 'fixture.js': FIXTURE, 'links.test.js': LINKS_TEST };
-  const { code, output } = await runTests(lib);
+  const { code, output } = await runTests({ 'lib/links.test.js': LINKS_TEST });
   assert.ok(output.includes('Passed 1, Failed: 0'), output);
   assert.strictEqual(code, 0, output);
 });
 
 test('thread links - failed app tests exit with code 1', async () => {
-  const lib = { 'fixture.js': FIXTURE, 'failing.test.js': FAILING_TEST };
+  const lib = { 'lib/failing.test.js': FAILING_TEST };
   const { code, output } = await runTests(lib);
   assert.ok(output.includes('Passed 0, Failed: 1'), output);
   assert.strictEqual(code, 1, output);
 });
 
 test('thread links - SIGTERM stops every thread over its link', async () => {
-  const dir = await writeApp({ 'fixture.js': FIXTURE });
+  const dir = await writeApp();
   try {
-    const child = spawnApp(dir, 'prod');
-    const state = collect(child);
-    await untilOutput(state, 'App started');
-    const exiting = untilExit(child);
-    requestStop(child, 'SIGTERM');
-    const code = await exiting;
-    const output = plain(state.output);
+    const running = app.spawnApp(dir);
+    await app.started(running, RUN_LIMIT_MS);
+    app.requestStop(running.child);
+    const code = await app.exited(running, RUN_LIMIT_MS);
+    const output = app.plain(running.state.output);
     assert.strictEqual(code, 0, output);
     const started = countOf(output, 'Application started in worker');
     const stopped = countOf(output, 'Graceful shutdown in worker ');
     assert.strictEqual(started, 3, output);
     assert.strictEqual(stopped, started + 1, output);
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await app.removeApp(dir);
   }
 });
 

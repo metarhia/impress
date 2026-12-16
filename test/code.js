@@ -2,21 +2,11 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
+const { createHost } = require('./helpers/host.js');
 const { Code } = require('../lib/code.js');
 
-const root = process.cwd();
-
-const application = {
-  path: path.join(root, 'test'),
-  console,
-  starts: [],
-  watcher: { watch() {} },
-  absolute(relative) {
-    return path.join(this.path, relative);
-  },
-};
+const application = createHost({ console, starts: [] });
 
 test('lib/code - should load code correctly', async () => {
   const code = new Code('lib', application);

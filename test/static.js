@@ -3,18 +3,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const zlib = require('node:zlib');
-const path = require('node:path');
+const { createHost } = require('./helpers/host.js');
 const { Static } = require('../lib/static.js');
 
-const root = process.cwd();
-
-const application = {
-  path: path.join(root, 'test'),
-  watcher: { watch() {} },
-  absolute(relative) {
-    return path.join(this.path, relative);
-  },
-};
+const application = createHost();
 
 const CASES = [
   { name: 'should load static files correctly', length: 158 },

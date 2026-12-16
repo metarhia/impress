@@ -2,22 +2,15 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const path = require('node:path');
 
 const metavm = require('metavm');
+const { createHost } = require('./helpers/host.js');
 const { Api } = require('../lib/api.js');
 
-const root = process.cwd();
-
-const application = {
-  path: path.join(root, 'test'),
+const application = createHost({
   sandbox: metavm.createContext({ api: {} }),
-  watcher: { watch() {} },
-  absolute(relative) {
-    return path.join(this.path, relative);
-  },
   config: { network: { timeouts: {} } },
-};
+});
 
 test('lib/api load - should load API correctly', async () => {
   const api = new Api('api', application);
