@@ -4,6 +4,9 @@
 
 - Stop nested modules on shutdown and removal. Reloading a started module
   preserves the original stop method and its receiver.
+- Keep logging file changes and certificates after a thread restarts or
+  when the first thread only redirects. Static files use the visitor
+  address supplied by Metacom for both access and pipeline limit logs.
 - Expose camel-case aliases for Node.js modules such as `node.workerThreads`.
 - Breaking: use Metautil 6. Application code gets it as `metarhia.metautil`:
   `delay`, `timeout` and `timeoutify` take whole milliseconds only,
@@ -55,6 +58,9 @@
 - Breaking: `sessions.js` needs a `length` of at least 36, at least 16
   different `characters` and a `secret` that is not empty. The built-in
   provider throws when the settings give no token.
+- Balance and redirect groups answer 400 to a `Host` that is not a name or an
+  address, and 421 to one that `domains` does not list, for every request of a
+  connection.
 - Breaking: refuse to start when a file of `schemas`, `lib`, `db`, `bus` or
   `domain` fails to load or its `start` hook is not an async function. The
   application started without them before, and so without a guard that such
@@ -67,6 +73,21 @@
   `static`. `resources` can still have links to other places.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
+- Add optional `trustedProxies` to server groups and pass it to Metacom, so
+  that `context.client.source` is the visitor's address behind an HTTP
+  proxy. A wrong entry stops the start with the path of the setting.
+- Add optional `maxBodySize`, `maxMessageSize`, `maxTextSize`,
+  `maxInitialTextSize` and `messageTimeout` to server groups and pass them
+  to Metacom.
+- Add optional `maxCalls`, `maxMalformedPackets` and `origins` to server
+  groups. Without `origins` a single `cors.origin` also decides which pages
+  may open a WebSocket. With it pages of other origins can not call methods
+  over HTTP either.
+- Add optional `maxInitialBodySize`, `maxInitialBinarySize`,
+  `maxInitialUnclaimedBytes`, `maxConcurrentStreams` and `maxConnections` to
+  server groups and pass them to Metacom. An HTTP body has at most 256 KiB
+  unless the request belongs to a session in memory or the group raises
+  `maxInitialBodySize`.
 - Breaking: remove the settings that nothing read: `sid`, `regenerate`,
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
@@ -86,9 +107,19 @@
 - Ignore files named `.eslint*` and all files of directories with such a name
   also when they change while the server runs. `api` ran such a file as a unit
   and logged it as broken, `resources` loaded it.
+- Keep a working certificate while its files can not be used, such as a key
+  renewed before its certificate. Remove it when `key.pem` or `cert.pem` is
+  gone. Process changes in order within each folder so a late read cannot
+  bring back a removed certificate. Certificates and `resources` ignore
+  `cache.maxFileSize`.
 - Static files: answer byte ranges of cached files, send `Content-Length`
   and `Accept-Ranges` for files read from the disk, decode request paths
   and answer 400 for a broken encoding. Remove the unused compression.
+- Open balance and redirect groups with the `Listener` of Metacom, so `tls`
+  and `domains` apply to them.
+- Redirect to the first port of the first group with `tls`, or to 443
+  without one, instead of the port of the plain group. Keep IPv6 hosts such
+  as `[::1]` in redirects.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
 - Validate server groups, queues, services, cache settings and protection
@@ -121,6 +152,8 @@
   call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
+- Stop serving certificate names after their removal or renewal, and cached
+  files of a directory moved out of `static`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

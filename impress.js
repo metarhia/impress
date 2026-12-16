@@ -88,8 +88,20 @@ const threadUnits = (app, worker, kind) => ({
 
 const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   const { port1, port2 } = new MessageChannel();
-  const { root } = app;
-  const workerData = { id, kind, root, path: app.path, thread, port: port2 };
+  const { path: dir } = app;
+  // The planned ID survives restarts. Only threads that load a place log it.
+  if (kind === 'worker' || thread.application) app.codeLogger ||= id;
+  if (thread?.application || thread?.tls) app.certLogger ||= id;
+  const workerData = {
+    id,
+    kind,
+    root: PATH,
+    path: dir,
+    thread,
+    port: port2,
+    logCode: app.codeLogger === id,
+    logCert: app.certLogger === id,
+  };
   const execArgv = [...process.execArgv, `--test-reporter=${REPORTER_PATH}`];
   const transferList = [port2];
   const trackUnmanagedFds = true;
