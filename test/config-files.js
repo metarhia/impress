@@ -183,6 +183,15 @@ const SERVICES_VALID = [
   ],
   ['client at the largest value', { client: 2147483647 }],
   ['empty', {}],
+  ['empty method dictionary', { units: { chat: { methods: {} } } }],
+  ['explicit undefined timeout', { timeout: undefined }],
+  [
+    'maximum timeout with zero queue timeout',
+    {
+      timeout: 2147483647,
+      queue: { ...QUEUE, timeout: 0 },
+    },
+  ],
   ['timeout and grace', { timeout: 100, grace: 1000 }],
   ['section timeout 0 with a queue', { timeout: 0, queue: QUEUE }],
   [
@@ -225,50 +234,75 @@ const SERVICES_INVALID = [
     'units.a.methods',
   ],
   ['array instead of unit', { units: { a: [] } }, 'units.a'],
+  ['date instead of unit', { units: { a: new Date(0) } }, 'services.units.a'],
+  ['map instead of units', { units: new Map() }, 'services.units'],
   ['array instead of queue', { queue: [] }, 'services.queue'],
   ['empty array instead of units', { units: [] }, 'units'],
   ['null timeout', { timeout: null }, 'services.timeout'],
-  ['unknown key', { timout: 1 }, 'Field "timout" is not expected'],
+  ['unknown key', { timout: 1 }, 'Field "services.timout" is not expected'],
   ['negative timeout', { timeout: -1 }, 'timeout'],
   ['fractional grace', { grace: 1.5 }, 'grace'],
-  ['timer overflow', { timeout: 2 ** 31 }, 'timeout'],
+  [
+    'null method timeout',
+    { units: { chat: { methods: { send: { timeout: null } } } } },
+    'services.units.chat.methods.send.timeout',
+  ],
+  [
+    'method timer overflow',
+    { units: { chat: { methods: { send: { timeout: 2 ** 31 } } } } },
+    'services.units.chat.methods.send.timeout',
+  ],
+  [
+    'queue timer overflow',
+    { queue: { ...QUEUE, timeout: 2 ** 31 } },
+    'services.queue.timeout',
+  ],
   ['text timeout', { timeout: 'x' }, 'timeout'],
-  ['grace at lifecycle.stop', { grace: 5000 }, 'grace must be less'],
-  ['grace above lifecycle.stop', { grace: 9000 }, 'grace must be less'],
+  ['grace at lifecycle.stop', { grace: 5000 }, 'services.grace must be less'],
+  [
+    'grace above lifecycle.stop',
+    { grace: 9000 },
+    'services.grace must be less',
+  ],
   ['partial queue', { queue: { concurrency: 1 } }, 'queue.size'],
   ['zero concurrency', { queue: { ...QUEUE, concurrency: 0 } }, 'concurrency'],
   ['negative queue size', { queue: { ...QUEUE, size: -1 } }, 'queue.size'],
   [
     'queue key typo',
     { queue: { ...QUEUE, extra: 1 } },
-    'Field "extra" is not expected',
+    'Field "services.queue.extra" is not expected',
   ],
   ['section timeout 0', { timeout: 0 }, 'services.timeout 0 needs a queue'],
   [
     'unit timeout 0',
     { units: { a: { timeout: 0 } } },
-    'units.a.timeout 0 needs a queue',
+    'services.units.a.timeout 0 needs a queue',
   ],
   [
     'unit timeout 0, queue only on a method',
     { units: { a: { timeout: 0, methods: { m: { queue: QUEUE } } } } },
-    'units.a.timeout 0 needs a queue',
+    'services.units.a.timeout 0 needs a queue',
   ],
   [
     'method timeout 0',
     { units: { a: { methods: { m: { timeout: 0 } } } } },
-    'units.a.methods.m.timeout 0 needs a queue',
+    'services.units.a.methods.m.timeout 0 needs a queue',
   ],
   [
     'unit key typo',
     { units: { a: { method: {} } } },
-    'Field "method" is not expected',
+    'Field "services.units.a.method" is not expected',
   ],
   [
     'method key typo',
     { units: { a: { methods: { m: { queues: QUEUE } } } } },
-    'Field "queues" is not expected',
+    'Field "services.units.a.methods.m.queues" is not expected',
   ],
+  ...['constructor', 'toString', '__proto__'].map((key) => [
+    `undeclared method field ${key}`,
+    { units: { chat: { methods: { send: { [key]: 1 } } } } },
+    `Field "services.units.chat.methods.send.${key}" is not expected`,
+  ]),
   ['units of the wrong type', { units: 5 }, 'units'],
   ['zero client', { client: 0 }, 'services.client'],
   ['negative client', { client: -1 }, 'services.client'],
@@ -330,7 +364,7 @@ const SERVICES_INVALID = [
   [
     'method name with a slash',
     { units: { a: { methods: { 'm/n': { timeout: 1 } } } } },
-    'invalid name "m/n"',
+    'Field "services.units.a.methods.m/n" invalid name "m/n"',
   ],
 ];
 
@@ -375,7 +409,11 @@ for (const [name, protection] of PROTECTION_VALID) {
 }
 
 const PROTECTION_INVALID = [
-  ['unknown key', { protects: [] }, 'Field "protects" is not expected'],
+  [
+    'unknown key',
+    { protects: [] },
+    'Field "protection.protects" is not expected',
+  ],
   ['unknown session', { session: 'always' }, 'protection.session'],
   ['text requireKey', { requireKey: 'yes' }, 'protection.requireKey'],
   ['text names', { names: 'a' }, 'protection.names'],

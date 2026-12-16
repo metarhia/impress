@@ -1,9 +1,9 @@
 'use strict';
 
-const { record, duration, positive } = require('../fields.js');
+const { duration, positive } = require('../fields.js');
 
-module.exports = record({
+module.exports = {
   'concurrency?': positive,
   'size?': duration,
   'timeout?': duration,
-});
+};

@@ -1,12 +1,13 @@
 # Coordination for Impress #2030
 
 These documents capture the original requests for neighboring projects.
-Impress now requires Metacom server preparation and reply draining.
+Impress requires Metacom server preparation and reply draining, as well
+as strict record and dictionary validation in MetaSchema.
 
 | Owner                       | Request                                                             | State            |
 | --------------------------- | ------------------------------------------------------------------- | ---------------- |
 | Metacom                     | [Server preparation, discovery and response completion](metacom.md) | Required         |
-| MetaSchema                  | [Strict records and dictionaries](metaschema.md)                    | Proposed         |
+| MetaSchema                  | [Strict records and dictionaries](metaschema.md)                    | Required         |
 | Metautil                    | [Cancellable queue](metautil.md)                                    | Proposed         |
 | GlobalStorage and XXII.chat | [Storage and server integration](integration.md)                    | Check on upgrade |
 
@@ -23,9 +24,9 @@ this repository.
    command in the response.
 2. Impress removes the corresponding local implementation once these tests
    pass. Keep Impress work together in [#2030](https://github.com/metarhia/impress/pull/2030).
-   Switch the Metacom manifest and lockfile back to a published npm version
-   once the required capabilities ship. Remove `--allow-git=root` from the
-   CI install command and update the README at the same time.
+   Switch each Git dependency back to npm in the manifest and lockfile
+   once the required capabilities ship. Update the README and remove
+   `--allow-git=root` from CI when the last Git dependency is gone.
 
 Current Metacom reference is [#573](https://github.com/metarhia/metacom/pull/573),
 branch `xxii-unified`, lockfile revision `6e70f6f0b7e10d37e5e33fe4cabea51e9efab002`.

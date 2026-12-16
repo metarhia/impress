@@ -1,15 +1,14 @@
 'use strict';
 
-const {
-  record,
-  dictionary,
-  duration,
-  positive,
-  queue,
-} = require('../fields.js');
+const { name, duration, positive, queue } = require('../fields.js');
 
 const limits = { 'timeout?': duration, 'client?': positive, 'queue?': queue };
-const methods = dictionary(record(limits));
-const units = dictionary(record({ ...limits, 'methods?': methods }));
+const methods = { type: 'object', key: name, value: limits, nullable: false };
+const units = {
+  type: 'object',
+  key: name,
+  value: { ...limits, 'methods?': methods },
+  nullable: false,
+};
 
-module.exports = record({ ...limits, 'grace?': duration, 'units?': units });
+module.exports = { ...limits, 'grace?': duration, 'units?': units };

@@ -1,17 +1,17 @@
 'use strict';
 
-const { schema } = require('../fields.js');
+const { Schema } = require('metaschema');
 
 module.exports = {
-  cache: schema(require('./cache.js')),
-  log: schema(require('./log.js')),
-  scale: schema(require('./scale.js')),
-  server: schema(require('./server.js')),
-  network: schema(require('./network.js')),
-  lifecycle: schema(require('./lifecycle.js')),
-  scheduler: schema(require('./scheduler.js')),
-  workers: schema(require('./workers.js')),
-  sessions: schema(require('./sessions.js')),
-  services: schema(require('./services.js')),
-  protection: schema(require('./protection.js')),
+  cache: Schema.from(require('./cache.js')),
+  log: Schema.from(require('./log.js')),
+  scale: Schema.from(require('./scale.js')),
+  server: Schema.from(require('./server.js')),
+  network: Schema.from(require('./network.js')),
+  lifecycle: Schema.from(require('./lifecycle.js')),
+  scheduler: Schema.from(require('./scheduler.js')),
+  workers: Schema.from(require('./workers.js')),
+  sessions: Schema.from(require('./sessions.js')),
+  services: Schema.from(require('./services.js')),
+  protection: Schema.from(require('./protection.js')),
 };

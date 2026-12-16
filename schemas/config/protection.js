@@ -1,6 +1,6 @@
 'use strict';
 
-const { record, positive } = require('../fields.js');
+const { flag, positive } = require('../fields.js');
 
 const selection = {
   type: 'string',
@@ -8,10 +8,10 @@ const selection = {
     /^[^/.*]+(\/[^/]+)?$/.test(value) || 'expected unit or unit/method',
 };
 
-module.exports = record({
-  'session?': { enum: ['off', 'auto', 'required'] },
-  requireKey: '?boolean',
-  'names?': { array: { type: 'string', length: [1, 1024] } },
-  'protect?': { array: selection },
+module.exports = {
+  'session?': { enum: ['off', 'auto', 'required'], nullable: false },
+  'requireKey?': flag,
+  'names?': { array: { type: 'string', length: [1, 1024] }, nullable: false },
+  'protect?': { array: selection, nullable: false },
   'timeout?': positive,
-});
+};

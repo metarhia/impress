@@ -1,12 +1,12 @@
 'use strict';
 
-const { record } = require('../fields.js');
+const { flag } = require('../fields.js');
 
-module.exports = record({
+module.exports = {
   keepDays: 'number',
   writeInterval: 'number',
   writeBuffer: 'number',
   toFile: { array: 'string' },
   toStdout: { array: 'string' },
-  json: '?boolean',
-});
+  'json?': flag,
+};

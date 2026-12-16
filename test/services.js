@@ -123,10 +123,14 @@ test('services - invalid registration changes nothing', () => {
     ['a.b', { good }],
     ['a/b', { good }],
     ['unit', null],
-    ['unit', {}],
+    ['unit', [good]],
     ['unit', { good, bad: 1 }],
     ['unit', { 'a/b': good }],
   ];
+  assert.throws(() => application.register('unit', {}), {
+    name: 'TypeError',
+    message: /service\.methods/,
+  });
   for (const [unit, methods] of bad) {
     assert.throws(() => application.register(unit, methods), TypeError);
   }
@@ -286,9 +290,9 @@ test('services - the sandbox application registers detached', async () => {
   application.createSandbox();
   const host = application.sandbox.application;
   const { register } = host;
-  const method = async () => 'ok';
-  const unregister = register('sand', { method });
-  assert.strictEqual(await callMethod('sand', 'method'), 'ok');
+  const methods = vm.runInNewContext('({ method: async () => 42 })');
+  const unregister = register('sand', methods);
+  assert.strictEqual(await callMethod('sand', 'method'), 42);
   const intro = await host.introspect(['sand']);
   assert.deepStrictEqual(Object.keys(intro.sand), ['method']);
   unregister();

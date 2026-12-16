@@ -1,10 +1,10 @@
 'use strict';
 
-const { record, duration, positive } = require('../fields.js');
+const { duration, positive } = require('../fields.js');
 
-module.exports = record({
+module.exports = {
   start: positive,
   stop: positive,
   watch: duration,
   test: positive,
-});
+};

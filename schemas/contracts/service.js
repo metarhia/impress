@@ -1,23 +1,39 @@
 'use strict';
 
-const { schema, record, dictionary, name } = require('../fields.js');
+const { Schema } = require('metaschema');
+const { isHashObject } = require('metautil');
+const { flag, name } = require('../fields.js');
 
-const registration = schema({
+const trustedKey = {
+  type: 'scalar',
+  validate: (value) =>
+    typeof value === 'string' ||
+    value?.type === 'public' ||
+    'expected a fingerprint or public key',
+};
+const keySource = {
+  type: 'scalar',
+  nullable: false,
+  validate: (value) =>
+    typeof value === 'function' ||
+    isHashObject(value) ||
+    'must be an identity or a function',
+};
+
+const registration = Schema.from({
   unit: { type: 'string', validate: name },
-  methods: dictionary('callable'),
-  options: record({
-    'access?': { enum: ['public', 'session'] },
-    protect: '?boolean',
-  }),
+  methods: { type: 'object', key: name, value: 'callable', length: [1] },
+  options: {
+    'access?': { enum: ['public', 'session'], nullable: false },
+    'protect?': flag,
+  },
 });
 
-const keys = schema(
-  record({
-    identity: '?keySource',
-    trusted: { array: 'trustedKey', required: false },
-    verify: '?callable',
-  }),
-);
+const keys = Schema.from({
+  'identity?': keySource,
+  'trusted?': { array: trustedKey, nullable: false },
+  'verify?': { type: 'callable', nullable: false },
+});
 
 const check = (contract, value, path) => {
   const { valid, errors } = contract.check(value, path);

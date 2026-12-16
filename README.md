@@ -18,9 +18,12 @@ HTTP and WebSocket, and validates API data and configuration with MetaSchema.
 Use Node.js 22 or later. While testing this branch, use Metacom
 [xxii-unified](https://github.com/metarhia/metacom/pull/573) from commit
 `6e70f6f` or later on both the server and the client. Impress loads the
-application's copy first. Rebuild any bundled clients. For development in
-this repository, run `npm ci --allow-git=root` to install the direct Git
-dependency with npm 12, followed by `npm test`.
+application's copy first. Rebuild any bundled clients.
+
+This branch pins MetaSchema `8e7fc7b` for strict records, dictionary keys
+and bounded integers. The published 2.2.2 lacks these declarations.
+Once both Git revisions are available to your checkout, run
+`npm ci --allow-git=root` with npm 12, followed by `npm test`.
 
 In an Impress project, put this method in `application/api/math/add.js`.
 
@@ -61,8 +64,11 @@ handler that closes over state created at startup.
 Put application settings in `application/config`. The required sections are
 `log.js`, `scale.js`, `network.js`, `lifecycle.js`, `scheduler.js`, `workers.js`
 and `sessions.js`. See [sample settings](test/config). MetaSchema checks
-each section before workers start. Impress also checks port ownership,
-available protocols and limits shared between sections.
+each section before workers start. Omit optional fields or set them to
+`undefined`. An explicit `null` or an unknown field fails validation with
+its full path, such as `services.units.chat.methods.send.timeout`. Impress
+also checks port ownership, available protocols and limits shared between
+sections.
 
 For an HTTP and WebSocket server, add `application/config/server.js`.
 
@@ -106,9 +112,9 @@ async () => {
 ```
 
 `application.register(unit, methods, options)` exposes the listed functions
-as `method(args, context)`. Unit and method names must be nonempty and
-exclude `.` and `/`. Registration requires a thread serving the application
-and ends when shutdown starts.
+as `method(args, context)`. Supply an object with at least one method.
+Unit and method names must be nonempty and exclude `.` and `/`. Registration
+requires a thread serving the application and ends when shutdown starts.
 
 Impress reads the handlers and options once and validates the entire group
 before installing it. If registration fails, the previous methods remain
