@@ -35,6 +35,10 @@
   folder once. Pool workers no longer load `static` and `cert`
 - Security: `GET /../static-private/file` no longer reaches directories whose
   name starts with `static`. On Windows the check covers backslashes too
+- Serve static files whose path only starts with `/api`, e.g. `/apidocs.html`.
+  Support suffix and single byte ranges, limit a range to the file size and
+  keep the content type in partial replies. Answer `.404.html`,
+  `.virtual.html` and `index.html` files larger than `cache.maxFileSize`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

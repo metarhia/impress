@@ -16,6 +16,11 @@ const { Static } = require('../lib/static.js');
 
 const application = createHost();
 
+const closed = (readable) =>
+  new Promise((resolve) => {
+    readable.once('close', resolve);
+  });
+
 // Serves the files over HTTP, those over 10 bytes are read from the disk
 const withFiles = async (files, run) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-static-'));
@@ -111,7 +116,7 @@ test(ABORTED, { timeout: 5000 }, async () => {
   files.write(req, res, readable, 200);
   await once(readable, 'open');
   res.destroy();
-  await once(readable, 'close');
+  await closed(readable);
   assert.strictEqual(readable.destroyed, true);
 });
 
@@ -138,4 +143,69 @@ test('lib/static - never serves files outside its directory', async () => {
     assert.strictEqual(found.status, 200);
     assert.strictEqual(found.text, files['static/file.txt']);
   });
+});
+
+const DIGITS = '0123456789abcdef';
+
+const RANGES = [
+  { range: 'bytes=0-0', text: '0', header: 'bytes 0-0/16' },
+  { range: 'bytes=2-4', text: '234', header: 'bytes 2-4/16' },
+  { range: 'bytes=14-', text: 'ef', header: 'bytes 14-15/16' },
+  { range: 'bytes=14-99', text: 'ef', header: 'bytes 14-15/16' },
+  { range: 'bytes=-2', text: 'ef', header: 'bytes 14-15/16' },
+  { range: 'bytes=-99', text: DIGITS, header: 'bytes 0-15/16' },
+];
+
+test('lib/static - answers byte ranges', async () => {
+  await withFiles({ 'static/file.txt': DIGITS }, async (get) => {
+    for (const { range, text, header } of RANGES) {
+      const res = await get('/file.txt', { range });
+      assert.strictEqual(res.status, 206, range);
+      assert.strictEqual(res.text, text, range);
+      assert.strictEqual(res.headers['content-range'], header);
+      assert.strictEqual(res.headers['content-length'], `${text.length}`);
+      assert.strictEqual(res.headers['content-type'], 'text/plain');
+    }
+    for (const range of ['bytes=16-', 'bytes=4-2', 'bytes=-0']) {
+      const res = await get('/file.txt', { range });
+      assert.strictEqual(res.status, 416, range);
+    }
+    const ignored = await get('/file.txt', { range: 'bytes=abc' });
+    assert.strictEqual(ignored.status, 200);
+    assert.strictEqual(ignored.text, DIGITS);
+  });
+});
+
+test('lib/static - answers pages over the cache limit', async () => {
+  const files = {
+    'static/.404.html': 'custom page for a missing file',
+    'static/app/.virtual.html': 'virtual page of the application',
+    'static/docs/index.html': 'index page of the folder',
+  };
+  await withFiles(files, async (get) => {
+    const missing = await get('/missing');
+    assert.strictEqual(missing.status, 404);
+    assert.strictEqual(missing.text, files['static/.404.html']);
+    const virtual = await get('/app/any/route');
+    assert.strictEqual(virtual.status, 200);
+    assert.strictEqual(virtual.text, files['static/app/.virtual.html']);
+    const index = await get('/docs/');
+    assert.strictEqual(index.status, 200);
+    assert.strictEqual(index.text, files['static/docs/index.html']);
+  });
+});
+
+test('lib/static - a read error closes the connection', async () => {
+  const errors = [];
+  const error = (message) => errors.push(message);
+  const host = createHost({ console: { debug() {}, error } });
+  const files = new Static('lib', host);
+  const req = { socket: {}, url: '/file', method: 'GET' };
+  const res = new PassThrough();
+  res.writeHead = () => {};
+  res.on('error', () => {});
+  files.write(req, res, fs.createReadStream('/no/such/file'), 200);
+  await closed(res);
+  assert.strictEqual(res.destroyed, true);
+  assert.match(errors[0], /ENOENT/);
 });

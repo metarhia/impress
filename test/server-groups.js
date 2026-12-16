@@ -590,6 +590,27 @@ test('server groups - https redirect answers 301', async () => {
   });
 });
 
+test('server groups - only /api paths are left to the API', async () => {
+  const port = await reservePort();
+  const source = toSection({
+    api: { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] },
+  });
+  const prepare = async (dir) => {
+    const staticDir = path.join(dir, 'static');
+    await fsp.mkdir(staticDir);
+    await fsp.writeFile(path.join(staticDir, 'apidocs.html'), 'docs');
+  };
+  const check = async () => {
+    const docs = await app.request(port, { path: '/apidocs.html' });
+    assert.strictEqual(docs.status, 200);
+    assert.strictEqual(docs.text, 'docs');
+    const api = await app.request(port, { path: '/api/none' });
+    assert.strictEqual(api.status, 404);
+    assert.strictEqual(api.headers['content-type'], 'application/json');
+  };
+  await withApp(source, check, { prepare });
+});
+
 test('server groups - provider thread restarts after a crash', async () => {
   const port = await reservePort();
   const source = groupSource([port], ['stun.turn']);
