@@ -12,7 +12,8 @@ const { Api } = require('../lib/api.js');
 const application = createHost({
   calls: new Calls(),
   sandbox: metavm.createContext({ api: {} }),
-  config: { network: { timeouts: {} } },
+  config: {},
+  timeouts: {},
 });
 
 test('lib/api load - should load API correctly', async () => {
@@ -30,7 +31,7 @@ test('lib/api load - should load API correctly', async () => {
 
 test('lib/api load - protect comes from the config list', async () => {
   const list = ['example/add', 'other'];
-  const config = { network: { timeouts: {} }, protection: { protect: list } };
+  const config = { protection: { protect: list } };
   const listed = new Api('api', { ...application, config });
   await listed.load();
   assert.strictEqual(listed.collection.example['1'].add.protect, true);

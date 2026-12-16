@@ -47,6 +47,7 @@ export interface NetworkConfig {
   nagle: boolean;
   timeouts: {
     bind: number;
+    // Default execution limit of API and service methods, 408 after it
     request: number;
   };
   queue: {
@@ -110,6 +111,7 @@ export interface SessionsConfig {
   length: number;
   secret: string;
   regenerate: number;
+  // Milliseconds since the last use, 0 keeps sessions forever
   expire: number;
   persistent: boolean;
   limits: {

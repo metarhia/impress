@@ -612,7 +612,7 @@ test('procedure - API files read context.signal', async () => {
     finalization: false,
     calls,
     semaphore: new Queue(queue),
-    config: { network: { timeouts: { request: 20 } } },
+    timeouts: { request: 20 },
   };
   const script = (context) => ({
     method: async () => aborted(context.signal),
@@ -637,7 +637,7 @@ test('procedure - the gate refuses calls while finalizing', async () => {
     finalization: true,
     calls: new Calls(),
     semaphore: new Queue(queue),
-    config: { network: { timeouts: {} } },
+    timeouts: {},
   };
   const script = () => ({ method: async () => 1 });
   const procedure = new Procedure(script, 'method', app);

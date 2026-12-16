@@ -49,6 +49,9 @@
   when a directory is added to `schemas`
 - Stop serving certificate names after their removal or renewal, and cached
   files of a directory moved out of `static`
+- Expire sessions of the built-in provider after `sessions.expire` ms without
+  use, on open connections too. Apply `timeouts.request` of a server group to
+  its API and service methods, which used only the value from `network.js`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

@@ -83,7 +83,14 @@ Each key names a group. Each `ports` entry creates one thread. Use
 listening on both ports. Metacom handles `http/1.1` and `h2`. Dependencies
 advertise other protocols through `metarhia.protocols` in their package
 manifests. A group can override the network defaults, balance another
-group or redirect to HTTPS.
+group or redirect to HTTPS. `timeouts.request` of the group limits the
+execution of its methods. A method that runs out of time is answered with 408.
+
+The built-in provider in `api.auth.provider` keeps sessions in memory. They
+expire when unused for `expire` milliseconds from `sessions.js`. Each call
+made in a session counts as its use. After that a `session` method returns
+403 on an open connection too, while public methods can start a new session.
+Zero keeps sessions until they are deleted.
 
 Set `owner: true` on one application group with a single thread if it should
 own a storage root. Guard storage startup with `application.worker.owner`.
@@ -167,7 +174,8 @@ services. Durations are in milliseconds.
    adds a separate limit. `size` bounds waiting calls and `queue.timeout`
    bounds each wait. Zero means fail immediately if all slots are busy.
 3. The execution timer starts after admission. The first defined timeout
-   wins in this order — method, unit, services, `network.timeouts.request`.
+   wins in this order — method, unit, services, `timeouts.request` of the
+   server group, `network.timeouts.request`.
    A service timeout of zero disables the timer and requires a configured
    queue at that scope or above it.
 4. Cancellation, disconnect, timeout and shutdown reach `context.signal`.

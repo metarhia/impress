@@ -76,3 +76,46 @@ test('lib/auth - createSession should accept extra fields', async () => {
   assert.strictEqual(session.ip, '127.0.0.1');
   assert.deepStrictEqual(session.data, { role: 'admin' });
 });
+
+test('lib/auth - a session expires after its last use', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const provider = auth({ ...OPTIONS, expire: 100 });
+  const uses = [
+    async (token) => provider.readSession(token),
+    async (token) => provider.saveSession(token, { step: 2 }),
+    async (token) => provider.touchSession({ token }),
+  ];
+  for (const use of uses) {
+    await provider.createSession('used', { step: 1 });
+    await provider.createSession('idle', { step: 1 });
+    t.mock.timers.tick(99);
+    await use('used');
+    t.mock.timers.tick(99);
+    assert.strictEqual(await provider.readSession('idle'), null);
+    assert.notStrictEqual(await provider.readSession('used'), null);
+    t.mock.timers.tick(100);
+    await provider.saveSession('used', { step: 3 });
+    assert.strictEqual(await provider.readSession('used'), null);
+  }
+});
+
+test('lib/auth - zero expire keeps a session', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const provider = auth({ ...OPTIONS, expire: 0 });
+  await provider.createSession('kept', {});
+  t.mock.timers.tick(Number.MAX_SAFE_INTEGER / 2);
+  assert.notStrictEqual(await provider.readSession('kept'), null);
+  await provider.deleteSession('kept');
+});
+
+test('lib/auth - an attached session expires without a stored one', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const provider = auth({ ...OPTIONS, expire: 100 });
+  const session = { token: 'attached' };
+  assert.strictEqual(provider.isSessionExpired(session), false);
+  provider.touchSession(session);
+  t.mock.timers.tick(99);
+  assert.strictEqual(provider.isSessionExpired(session), false);
+  t.mock.timers.tick(1);
+  assert.strictEqual(provider.isSessionExpired(session), true);
+});
