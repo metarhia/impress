@@ -45,6 +45,8 @@
   They ran without a pause
 - Run application tests when the first group is a redirect with
   `application: true`. The run passed without any tests
+- Give application code the loaded `schemas` instead of `null`. Keep the model
+  when a directory is added to `schemas`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

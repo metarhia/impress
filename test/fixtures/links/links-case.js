@@ -6,6 +6,7 @@
       application.invoke({ method, args, exclusive });
 
     assert.strictEqual(await call('lib.fixture.sum', { a: 2, b: 3 }), 5);
+    assert.strictEqual(schemas, application.schemas.model);
     const where = await call('lib.fixture.where', {});
     assert.notStrictEqual(where, application.worker.id);
 
