@@ -94,6 +94,207 @@ test('calls app - thrown errors keep their text only with a code', async () => {
   await withApp(check, ERROR_FILES);
 });
 
+const FORGED = 'x\r\n23:00:00  W1  info  Forged line\x1b[2K';
+
+// The section of an app with one worker of the pool
+const poolOfOne = (settings = {}) => ({
+  'config/workers.js': toSection({ ...app.WORKERS, pool: 1, ...settings }),
+});
+
+const LOG_FILES = {
+  ...poolOfOne(),
+  'lib/svc/start.js': 'async () => {};',
+  'lib/jobs.js': `({
+    fail: async ({ text }) => {
+      throw new Error('Job of ' + text);
+    },
+  });`,
+  'api/log/job.js': publicMethod(
+    `return application.invoke({ method: 'lib.jobs.fail', args });`,
+  ),
+  'api/log/late.js': publicMethod(`
+    setTimeout(() => {
+      throw new Error('Late for ' + args.text);
+    }, 0);
+    return 'ok';
+  `),
+};
+
+const LOG_TEST = 'calls app - failed jobs and uncaught errors leave own lines';
+test(LOG_TEST, async () => {
+  const check = async (port, running) => {
+    const isForged = () => {
+      const lines = running.state.output.split('\n');
+      return lines.some((line) => line.startsWith('23:00:00  W1  info'));
+    };
+    const escaped = 'x\\u{d}\\u{a}23:00:00  W1  info  Forged line\\u{1b}[2K';
+    await call(port, 'log/late', { text: FORGED });
+    const late = `uncaughtException: Error: Late for ${escaped}`;
+    assert.ok(await logged(running, late), running.state.output);
+    assert.ok(!isForged(), running.state.output);
+    await call(port, 'log/job', { text: FORGED });
+    const job = `Error: Job of ${escaped}`;
+    assert.ok(await logged(running, job), running.state.output);
+    // The method that waited for the job fails too, Metacom logs that
+    assert.ok(!isForged(), running.state.output);
+  };
+  await withApp(check, LOG_FILES);
+});
+
+const UNCAUGHT_FILES = {
+  'api/late/fail.js': publicMethod(`
+    class NotFound extends Error {}
+    const values = {
+      named: new NotFound('No room'),
+      text: 'only a text',
+      object: args,
+      broken: { get name() { throw new Error('No name'); } },
+    };
+    setTimeout(() => {
+      throw values[args.kind];
+    }, 0);
+    Promise.reject();
+    return 'ok';
+  `),
+};
+
+test('calls app - an uncaught value of any kind is in the log', async () => {
+  const check = async (port, running) => {
+    // The name of a warning that is not logged, here in arguments
+    const name = 'ExperimentalWarning';
+    for (const kind of ['named', 'text', 'object', 'broken']) {
+      await call(port, 'late/fail', { kind, name, message: 'an object' });
+    }
+    const expected = [
+      'uncaughtException: NotFound: No room',
+      'uncaughtException: only a text',
+      'uncaughtException: an object',
+      'uncaughtException: [object Object]',
+      'unhandledRejection: Error: Unknown',
+    ];
+    for (const text of expected) {
+      assert.ok(await logged(running, text), running.state.output);
+    }
+  };
+  await withApp(check, UNCAUGHT_FILES);
+});
+
+const GUARD = `async () => {
+  application.setGuard(async (context, { unit, method }) => {
+    if (unit !== 'guarded') return null;
+    if (method === 'denied') {
+      return new Error('Account is blocked', { code: 403 });
+    }
+    if (method === 'named') {
+      class Denied extends Error {}
+      return new Denied('Account is blocked', { code: 403 });
+    }
+    if (method === 'thrown') throw new Error('${SECRET}');
+    if (method === 'other') return 'no';
+    return null;
+  });
+};`;
+
+const JOBS = `({
+  work: async () => 'job done',
+  tick: async ({ file }) => {
+    await node.fs.promises.appendFile(file, '.');
+  },
+});`;
+
+const TICKS = `node.path.join(process.cwd(), 'ticks.txt')`;
+
+// Pool threads have no server to register the services of the harness
+const GUARD_FILES = {
+  ...poolOfOne(),
+  'lib/svc/start.js': 'async () => {};',
+  'lib/guard/start.js': GUARD,
+  'lib/jobs.js': JOBS,
+  'api/guarded/denied.js': publicMethod(`return 'ran';`),
+  'api/guarded/named.js': publicMethod(`return 'ran';`),
+  'api/guarded/thrown.js': publicMethod(`return 'ran';`),
+  'api/guarded/other.js': publicMethod(`return 'ran';`),
+  'api/guarded/open.js': publicMethod(`return 'ran';`),
+  'api/guarded/pool.js': publicMethod(
+    `return application.invoke({ method: 'lib.jobs.work', args: {} });`,
+  ),
+  'api/guarded/schedule.js': publicMethod(`
+    const task = { name: 'guarded', every: '1s', run: 'lib.jobs.tick' };
+    return application.scheduler.add({ ...task, args: { file: ${TICKS} } });
+  `),
+  'api/guarded/ticks.js': publicMethod(`
+    const text = await node.fs.promises.readFile(${TICKS}, 'utf8')
+      .catch(() => '');
+    return text.length;
+  `),
+};
+
+test('calls app - the guard answers before the method', async () => {
+  const check = async (port, running) => {
+    const denied = await readError(port, 'guarded/denied');
+    assert.deepStrictEqual(denied, {
+      status: 403,
+      message: 'Account is blocked',
+      code: 403,
+    });
+    const named = await readError(port, 'guarded/named');
+    assert.deepStrictEqual(named, denied);
+    const hidden = { status: 500, message: 'Internal Server Error' };
+    const thrown = await readError(port, 'guarded/thrown');
+    assert.deepStrictEqual(thrown, { ...hidden, code: 500 });
+    assert.ok(await logged(running, SECRET), running.state.output);
+    const other = await readError(port, 'guarded/other');
+    assert.deepStrictEqual(other, { ...hidden, code: 500 });
+    const open = await call(port, 'guarded/open');
+    assert.strictEqual(JSON.parse(open.text).result, 'ran');
+    // Jobs of other threads do not pass the guard of the application
+    const pool = await call(port, 'guarded/pool');
+    assert.strictEqual(JSON.parse(pool.text).result, 'job done');
+    await call(port, 'guarded/schedule');
+    const ticked = async () => {
+      const reply = await call(port, 'guarded/ticks');
+      return JSON.parse(reply.text).result > 0;
+    };
+    assert.ok(await app.until(ticked, 5000, 100), running.state.output);
+  };
+  await withApp(check, GUARD_FILES);
+});
+
+const JOB_FILES = {
+  ...poolOfOne({ timeout: 50 }),
+  'lib/svc/start.js': 'async () => {};',
+  'lib/jobs.js': `({
+    slow: async () => metarhia.metautil.delay(300),
+    dns: async () => {
+      const error = new TypeError('${SECRET}');
+      throw Object.assign(error, { code: 'ETIMEOUT', syscall: 'queryA' });
+    },
+    forged: async () => {
+      const text = 'Timeout of 50ms reached by /srv/storage';
+      throw Object.assign(new TypeError(text), { code: 'ETIMEOUT' });
+    },
+  });`,
+  'api/job/run.js': publicMethod(
+    `return application.invoke({ method: 'lib.jobs.' + args.job, args: {} });`,
+  ),
+};
+
+test('calls app - a job that runs out of time is answered 504', async () => {
+  const check = async (port, running) => {
+    const slow = await readError(port, 'job/run', { job: 'slow' });
+    const message = 'Timeout of 50ms reached';
+    assert.deepStrictEqual(slow, { status: 504, message, code: 408 });
+    // Another error with the code of a timeout can tell about the host
+    const hidden = { message: 'Internal Server Error', code: 500 };
+    for (const job of ['dns', 'forged']) {
+      const reply = await readError(port, 'job/run', { job });
+      assert.deepStrictEqual(reply, { status: 500, ...hidden }, job);
+    }
+    assert.ok(await logged(running, SECRET), running.state.output);
+  };
+  await withApp(check, JOB_FILES);
+});
+
 test('calls app - a failing limit key refuses the call with 503', async () => {
   const files = {
     'config/services.js': toSection({ client: 4 }),

@@ -11,18 +11,25 @@ export interface Task {
   name: string;
   every: string;
   args: object;
+  // A function in lib, domain, db, bus or api, such as 'lib.reports.daily'
   run: string;
 }
 
+// A one-time task refused by the queue or worker pool stays due across
+// retries and restarts. An interval task waits for the next interval
 export interface Scheduler {
+  // The task id, or an empty string if scheduling or saving failed
   add(task: Task): Promise<string>;
-  remove(id: string): void;
-  stop(name: string): void;
+  // Also cancels a task waiting for a queue slot or a worker
+  remove(id: string): Promise<void>;
+  stop(name?: string): Promise<void>;
 }
 
 export interface InvokeTarget {
+  // As in run of a task
   method: string;
   args: object;
+  // Runs alone on its worker, after the jobs that run there have ended
   exclusive?: boolean;
 }
 

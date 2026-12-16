@@ -4,6 +4,8 @@
 
 - Stop nested modules on shutdown and removal. Reloading a started module
   preserves the original stop method and its receiver.
+- A signal stops the server even while it reads the configuration. It skips
+  the wait for absent threads and cancels delayed restarts.
 - Keep logging file changes and certificates after a thread restarts or
   when the first thread only redirects. Static files use the visitor
   address supplied by Metacom for both access and pipeline limit logs.
@@ -79,6 +81,9 @@
 - Tell an error that a method or the guard returns from data by its type. An
   object with the fields of an error is a result and is checked by `returns`.
   The class of an error can have any name.
+- `scheduler.remove` ignores an id that is neither that of a stored task nor
+  of the form that `scheduler.add` returns. A task file whose id holds a path
+  is logged and left in place.
 - Breaking: a job of `application.invoke` or the scheduler names a function in
   `lib`, `domain`, `db`, `bus` or `api` that is an own property of its module,
   and its `args` are an object. Other names, such as `node.os.hostname`, are
@@ -93,6 +98,19 @@
   number of the others.
 - Give clients at most half of the time that is left in `lifecycle.stop` to
   take their replies, so the `stop` hooks run in the rest.
+- Log an uncaught error of a class with any name and a thrown value that is no
+  error. They were logged as `Unknown`.
+- Escape control characters in the log and cut texts at 1000 characters: the
+  messages of failed jobs, tasks and uncaught errors, the URL of requests for
+  static files and the names of fields that did not match. The method of such a
+  request is cut at 200 characters.
+- Log all errors in this form, with their stack and causes, except those of
+  loading the code of the application, which show lines of its source: also of
+  `start` and `stop` hooks, steps of the shutdown, certificates and files of
+  tasks. The cause of a failed hook was missing, and a failed `start` hook was
+  logged twice.
+- Name the applications that have not started when `lifecycle.start` is over.
+  The log had `Initialization timeout: Error: Unknown`.
 - Check the session of a call again after it has waited in a queue or for
   the guard. A call whose session was deleted, has expired or was replaced
   on its connection gets 403, and a newer session of the connection stays.
@@ -125,6 +143,22 @@
   `workers.wait` and `workers.timeout` that overflow a timer together.
 - Close the listener, the hooks, providers and the logger also when one of
   them fails during shutdown.
+- Reserve task ids from filenames. Log damaged files by name and load
+  the others. `scheduler.add` never overwrites a file and returns an
+  empty string if the write fails.
+- Keep a one-time task due across restarts while it waits for a queue
+  slot or a worker. Retry after one second if the queue or pool refuses
+  it. Shutdown and `remove(id)` prevent waiting tasks from starting.
+  If no worker is available, interval tasks skip that run and
+  `application.invoke` rejects with `ENOTHREAD`.
+- Apply the startup timeout to all applications. Once an application is
+  ready, its workers restart on failure while others are still starting.
+- Stop the threads that run when the start of an application fails, as after
+  a signal, before the server ends with code 1. Their `stop` hooks did not
+  run, and they served until the end of `lifecycle.stop`. A signal during the
+  start no longer ends the process before all threads have stopped.
+- Log only the reason when the configuration of an application can not be
+  read. A `TypeError` of the start followed it in the log.
 - Answer an exception thrown by a method, its `validate` or a registered
   service with 500 and the status text unless it has a numeric code. The
   message and stack stay in the server log. Returned errors, timeouts and
@@ -161,12 +195,28 @@
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
   that still sets the fields fails validation.
+- Restart a thread that exits with an error also when its restart failed,
+  after a pause of one second if it ran for less. A thread that fails to
+  start exits with code 1. Shutdown no longer restarts threads.
+- Breaking: start a thread again that ends with code 0 outside of a shutdown,
+  like a failed one, and log each end of a thread with its code. Its ports
+  refused connections until the server was restarted, and the server ended with
+  `Initialization timeout` when another application was still starting. So
+  `process.exit()` in application code no longer stops the server.
+- Run jobs of `application.invoke` and the scheduler under the rules of
+  calls: `handler(args, context)` gets `context.signal`, shutdown refuses
+  new jobs and gives running ones the `grace`, and synchronous functions
+  work. Run synchronous and asynchronous `stop` hooks. Log failures and
+  continue shutdown through the remaining hooks, storage and the logger.
 - Sign out every open connection of a session deleted from the built-in
   provider.
 - Bus: send a body only for methods with `body`, so GET methods work.
   Encode each path argument as one segment and refuse empty values, `.` and
   `..`. A value with `/`, such as `Europe/Kyiv`, stays one segment. Send
   query parameters with `0` and `false`.
+- Scheduler: run tasks for a weekday or a later date. A task without an
+  interval runs once and is removed, the current minute is due. Log a task
+  that is removed at start because its moment has passed.
 - Breaking: read schemas from the directory `schemas` itself only. A file in a
   directory below it was ignored at the start, but came into the model after a
   change and stayed there when the directory was removed.
@@ -196,6 +246,12 @@
   as `[::1]` in redirects.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
+- Scheduler: start stored tasks when all applications have started, so a
+  task due in the minute of the start runs, and stop the timers when
+  shutdown begins.
+- Emit `ready` on `application` of the application code when all threads
+  have started, as the declarations promised. A thread started again after
+  a failure gets it once it has started.
 - Add `application.register(unit, methods, { access, protect })` and return a
   cleanup function. Registered services and file methods share discovery,
   execution, cancellation and shutdown. Explicit system methods take priority
@@ -218,6 +274,8 @@
   `context.signal` and the handler keeps its slots until it settles.
 - Reject new and queued calls on shutdown. Give active handlers a grace
   period, abort remaining work and wait for cleanup before stopping storage.
+- Fix scheduler capacity after a rejected task and clear the previous
+  result and error before retrying.
 - Add `config/protection.js` and `application.setProtection`. Check server key
   pairs before listening. Refuse unsealed network calls to selected methods.
   Handlers can use Metacom's `context.sealed`, `context.protection` and
@@ -240,6 +298,10 @@
   `.virtual.html` and `index.html` files larger than `cache.maxFileSize`
 - Replace a crashed pool worker in the pool. Return the worker after a shared
   call that had to wait for it. `workers.timeout: 0` sets no time limit
+- Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
+  They ran without a pause
+- Run application tests when the first group is a redirect with
+  `application: true`. The run passed without any tests
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
 - Stop serving certificate names after their removal or renewal, and cached

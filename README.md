@@ -612,6 +612,33 @@ async ({ challenge }, context) => {
   prefix is reserved for Metacom and is refused.
 - Treat the bytes as secret if you use them as a key.
 
+## Scheduled tasks
+
+`application.scheduler.add({ name, every, args, run })` stores a task in
+`application/tasks` and calls the function named by `run` on a pool worker.
+It returns the task id on success or an empty string if scheduling or
+writing the file fails. Impress logs the error. At startup it logs a
+damaged file by name, leaves it in place and loads the other tasks.
+
+`every` follows `parseEvery` of Metautil and counts in UTC. A task with an
+interval, such as `'30d'`, repeats. A task without one, such as `'10:30'`,
+`'Thu 10:30'` or `'17th 10:00'`, runs once, at the next moment that
+matches, and is then removed. The current minute counts as due. A task
+whose moment has passed is refused, and one that passed while the server
+was down is removed at start with a log entry. Stored tasks start when all
+applications have started, and shutdown stops their timers.
+
+If the queue is full, the wait times out or the pool has no worker for a
+one-time task, Impress keeps the task due in its file and tries again
+after one second. If shutdown interrupts the wait or a retry, the task
+runs when the planner opens, even after its scheduled minute.
+`application.scheduler.remove(id)` also cancels a task waiting for a
+queue slot or a worker. It ignores an id that names no task. Ids are easy
+to guess, so check that a task belongs to the client before removing it by
+an id the client has sent. An interval task that gets no worker waits for
+its next interval. Once Impress sends a job to a worker, a failure or
+lost reply counts as a run.
+
 ## Threads
 
 Every thread talks to the main thread over its own metacom link: a
@@ -619,7 +646,42 @@ Every thread talks to the main thread over its own metacom link: a
 thread serves `thread` (start and test exit), `planner` (scheduler tasks),
 and `pool` (`application.invoke`, routed to a pool worker and released when
 the call settles); threads serve `thread/stop` and, with application code,
-`pool/run`. A `thread/ready` event tells threads that all of them started.
+`pool/run` and `pool/idle`. A job that ignores its signal outlives its
+reply, so it holds its worker until `pool/idle` tells that it has ended, or
+the worker has been replaced. A `thread/ready` event tells threads that all
+of them started, and application code gets it as the `ready` event of
+`application`. A thread started again after a failure gets it once it has
+started.
+
+A worker runs any number of shared jobs at once, or one job with
+`exclusive: true` alone. An exclusive job claims the worker with the fewest
+jobs, which takes no new ones from then on, and starts when those have
+ended. `workers.wait` limits this wait too. A job that waits for the result
+of an exclusive job occupies its own worker, so it needs a second one.
+
+If the pool cannot supply a worker in time, `application.invoke` rejects
+with `ENOTHREAD`. A job of `application.invoke` or of the scheduler is
+called as `handler(args, context)`. Its name, such as `lib.reports.daily`,
+leads through own properties to a function in `lib`, `domain`, `db`, `bus` or
+`api`, and `args` is an object. `context.signal` aborts with `ETIMEOUT`
+after `workers.timeout` and with code 503 when shutdown has given it the `grace`
+of `services.js`. Shutdown refuses new jobs and waits for running ones like
+for method calls. A module's `stop` hook can return a plain value or a
+promise. If it throws or the promise rejects, Impress logs the error and
+continues with the other hooks, storage and the logger. The same goes for
+a listener or a protocol provider that fails to close.
+
+The first application's `lifecycle.start` limits the time for all
+applications in `.applications` to start. A timeout or a thread failure
+before its application is ready ends startup with code 1. The threads that
+run by then stop as after a signal: their `stop` hooks run and
+`lifecycle.stop` limits the time. Once its own application is ready, a
+thread that ends is started again with a line in the log, whatever its exit
+code and even while other applications are starting. So `process.exit()` in the
+code of an application replaces its thread and does not stop the server. If the
+thread ran for less than a second, Impress waits one second before restarting
+it. Shutdown cancels pending restarts. An application without a server
+group or pool workers logs that no threads are configured.
 
 A thread that only redirects or runs a protocol provider loads the packages of
 Metarhia and none of the other dependencies of the application. A provider loads
