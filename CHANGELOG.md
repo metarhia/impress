@@ -92,6 +92,11 @@
 - Use the highest API version with methods for unversioned calls,
   discovery and internal names as watched files disappear and return.
   Remove empty versions, signatures and units.
+- Keep a working certificate while its files can not be used, such as a key
+  renewed before its certificate. Remove it when `key.pem` or `cert.pem` is
+  gone. Process changes in order within each folder so a late read cannot
+  bring back a removed certificate. Certificates and `resources` ignore
+  `cache.maxFileSize`.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
 - Scheduler: start stored tasks when all applications have started, so a
@@ -126,13 +131,15 @@
   path; those signals terminate the process without running handlers
 - Index IP addresses from a certificate, and apply certificate folders in
   sorted order so one name keeps a stable certificate
-- Pool workers no longer load `static` and `cert`
+- Load each certificate folder once. Pool workers no longer load `static`
+  and `cert`
 - Replace a crashed pool worker in the pool. Return the worker after a shared
   call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
   They ran without a pause
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
+- Stop serving certificate names after their removal or renewal
 - Expire sessions of the built-in provider after `sessions.expire` ms without
   use, on open connections too. Apply `timeouts.request` of a server group to
   its API and service methods, which used only the value from `network.js`

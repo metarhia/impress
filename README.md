@@ -149,6 +149,11 @@ group or redirect to HTTPS.
 `timeouts.request` of the group limits the execution of its methods. A
 method that runs out of time is answered with 408.
 
+Impress reads `key.pem` and `cert.pem` from each folder under `cert`.
+It handles changes in order within each folder. If either file is removed,
+Impress stops serving that certificate. If the files do not match during
+renewal, Impress keeps serving the previous certificate.
+
 The built-in provider in `api.auth.provider` keeps sessions in memory. They
 expire when unused for `expire` milliseconds from `sessions.js`. Each call
 made in a session counts as its use. After that a `session` method returns
