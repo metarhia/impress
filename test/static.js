@@ -2,6 +2,9 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const { PassThrough } = require('node:stream');
 const zlib = require('node:zlib');
 const { createHost } = require('./helpers/host.js');
 const { Static } = require('../lib/static.js');
@@ -59,4 +62,19 @@ test('lib/static - should throw error on unsupported compression', async () => {
       compressType: 'unsupported',
     });
   }, new Error('Unsupported compression type unsupported'));
+});
+
+const ABORTED = 'lib/static - an aborted download closes its file';
+test(ABORTED, { timeout: 5000 }, async () => {
+  const host = createHost({ console: { debug() {} } });
+  const files = new Static('lib', host);
+  const req = { socket: {}, url: '/file', method: 'GET' };
+  const res = new PassThrough();
+  res.writeHead = () => {};
+  const readable = fs.createReadStream(__filename);
+  files.write(req, res, readable, 200);
+  await once(readable, 'open');
+  res.destroy();
+  await once(readable, 'close');
+  assert.strictEqual(readable.destroyed, true);
 });
