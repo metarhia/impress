@@ -4,12 +4,48 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { once } = require('node:events');
 const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
 const { PassThrough } = require('node:stream');
 const zlib = require('node:zlib');
+const { request } = require('./helpers/app.js');
 const { createHost } = require('./helpers/host.js');
 const { Static } = require('../lib/static.js');
 
 const application = createHost();
+
+// Serves the files over HTTP, those over 10 bytes are read from the disk
+const withFiles = async (files, run) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-static-'));
+  const config = { cache: { maxFileSize: '10 b' } };
+  const console = { debug() {}, error() {} };
+  const place = new Static(
+    'static',
+    createHost({ path: dir, config, console }),
+  );
+  const server = http.createServer((req, res) => {
+    place.serve(req.url, req, res);
+  });
+  try {
+    for (const name of Object.keys(files)) {
+      const file = path.join(dir, name);
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, files[name]);
+    }
+    await place.load();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address();
+    const get = (url, headers = {}) => request(port, { path: url, headers });
+    await run(get, place);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+};
 
 const CASES = [
   { name: 'should load static files correctly', length: 158 },
@@ -77,4 +113,29 @@ test(ABORTED, { timeout: 5000 }, async () => {
   res.destroy();
   await once(readable, 'close');
   assert.strictEqual(readable.destroyed, true);
+});
+
+test('lib/static - never serves files outside its directory', async () => {
+  const files = {
+    'static/file.txt': 'a file read from the disk',
+    'static-private/secret.txt': 'secret',
+    'package.json': '{}',
+  };
+  await withFiles(files, async (get) => {
+    const urls = [
+      '/../static-private/secret.txt',
+      '/any/../../static-private/secret.txt',
+      '/..\\static-private\\secret.txt',
+      '/../package.json',
+      '/..',
+    ];
+    for (const url of urls) {
+      const { status, text } = await get(url);
+      assert.strictEqual(status, 404, url);
+      assert.ok(!text.includes('secret'), url);
+    }
+    const found = await get('/any/../file.txt');
+    assert.strictEqual(found.status, 200);
+    assert.strictEqual(found.text, files['static/file.txt']);
+  });
 });

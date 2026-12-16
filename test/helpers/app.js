@@ -137,7 +137,7 @@ const request = (port, options, body = '') =>
       const { statusCode: status, headers } = res;
       const location = headers.location ?? '';
       text(res).then(
-        (data) => resolve({ status, location, text: data }),
+        (data) => resolve({ status, headers, location, text: data }),
         reject,
       );
     });

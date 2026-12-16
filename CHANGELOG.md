@@ -33,6 +33,8 @@
   sorted order so one name keeps a stable certificate
 - Close the file when a client aborts a download. Load each certificate
   folder once. Pool workers no longer load `static` and `cert`
+- Security: `GET /../static-private/file` no longer reaches directories whose
+  name starts with `static`. On Windows the check covers backslashes too
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 
