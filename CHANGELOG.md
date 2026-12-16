@@ -41,6 +41,8 @@
   `.virtual.html` and `index.html` files larger than `cache.maxFileSize`
 - Replace a crashed pool worker in the pool. Return the worker after a shared
   call that had to wait for it. `workers.timeout: 0` sets no time limit
+- Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
+  They ran without a pause
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

@@ -1,6 +1,6 @@
 'use strict';
 
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert');
 const os = require('node:os');
 const path = require('node:path');
@@ -12,8 +12,17 @@ const { Planner } = require('../lib/planner.js');
 const CONFIG = { concurrency: 5, size: 20, timeout: 1000 };
 const OPTIONS = { applications: new Map(), console: quiet };
 
-const makeDir = async () =>
-  fsp.mkdtemp(path.join(os.tmpdir(), 'impress-planner-'));
+const dirs = [];
+
+const makeDir = async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-planner-'));
+  dirs.push(dir);
+  return dir;
+};
+
+after(async () => {
+  for (const dir of dirs) await fsp.rm(dir, { recursive: true, force: true });
+});
 
 const createPlanner = async (dir = makeDir()) =>
   new Planner(await dir, CONFIG, OPTIONS);
@@ -157,5 +166,30 @@ test('lib/planner - should restore tasks from persisted files', async () => {
 test('lib/planner - remove non-existent id should not throw', async () => {
   const planner = await createPlanner();
   await assert.doesNotReject(() => planner.remove('nonexistent-id'));
+  await planner.stop();
+});
+
+const LONG = 'lib/planner - an interval over the timer limit runs on time';
+test(LONG, async (t) => {
+  const MAX_TIMER_MS = 2 ** 31 - 1;
+  const DAY = 24 * 60 * 60 * 1000;
+  const planner = await createPlanner();
+  let runs = 0;
+  planner.invoke = async () => {
+    runs++;
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const schedule = t.mock.method(global, 'setTimeout');
+  const task = { app: 'app', name: 'month', every: '30d', args: {} };
+  await planner.add({ ...task, run: 'lib.month' });
+  t.mock.timers.tick(MAX_TIMER_MS);
+  assert.strictEqual(runs, 0);
+  t.mock.timers.tick(30 * DAY - MAX_TIMER_MS - 1);
+  assert.strictEqual(runs, 0);
+  t.mock.timers.tick(1);
+  assert.strictEqual(runs, 1);
+  for (const { arguments: args } of schedule.mock.calls) {
+    assert.ok(args[1] <= MAX_TIMER_MS, `${args[1]}`);
+  }
   await planner.stop();
 });
