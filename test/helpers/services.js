@@ -28,8 +28,7 @@ const prepare = (services = undefined, request = 1000) => {
 };
 
 // The sequence Metacom runs for one call
-const callMethod = async (unit, name, context = {}, args = {}) => {
-  const proc = application.getMethod(unit, '*', name);
+const callProc = async (proc, context = {}, args = {}) => {
   await proc.enter(context);
   try {
     return await proc.invoke(context, args);
@@ -37,6 +36,9 @@ const callMethod = async (unit, name, context = {}, args = {}) => {
     proc.leave(context);
   }
 };
+
+const callMethod = async (unit, name, context, args) =>
+  callProc(application.getMethod(unit, '*', name), context, args);
 
 const waitFor = async (check) => {
   const limit = Date.now() + 2000;
@@ -53,4 +55,12 @@ const aborted = (signal) =>
     signal.addEventListener('abort', onAbort, { once: true });
   });
 
-module.exports = { application, prepare, queue, callMethod, waitFor, aborted };
+module.exports = {
+  application,
+  prepare,
+  queue,
+  callProc,
+  callMethod,
+  waitFor,
+  aborted,
+};

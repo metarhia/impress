@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
 
+const { createHost, quiet } = require('./helpers/host.js');
 const { Cert } = require('../lib/cert.js');
 
 const WIN = process.platform === 'win32';
@@ -15,16 +16,7 @@ const root = process.cwd();
 const certPath = path.join(root, 'test/cert/default/');
 cp.execSync(`${certPath}generate.sh`);
 
-const application = {
-  path: path.join(root, 'test'),
-  watcher: { watch() {} },
-  absolute(relative) {
-    return path.join(this.path, relative);
-  },
-  console: {
-    error: () => {},
-  },
-};
+const application = createHost({ console: quiet });
 
 test('lib/cert - should load certificates correctly', async () => {
   if (WIN) return;

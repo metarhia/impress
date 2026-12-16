@@ -9,6 +9,7 @@ const {
   application,
   prepare,
   queue,
+  callProc,
   callMethod,
   waitFor,
   aborted,
@@ -434,15 +435,6 @@ const createClosing = (drain = async () => true) => {
 const serviceOf = (closing, handler) => {
   const limits = { timeout: 0, queues: [] };
   return new ServiceProcedure(handler, 'public', closing, limits);
-};
-
-const callProc = async (proc, context = {}) => {
-  await proc.enter(context);
-  try {
-    return await proc.invoke(context, {});
-  } finally {
-    proc.leave(context);
-  }
 };
 
 const track = () => {

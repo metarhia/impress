@@ -10,6 +10,7 @@ const {
   result,
   untilState,
   withApp,
+  withClient,
 } = require('./helpers/services-harness.js');
 
 const BIG = { concurrency: 8, size: 8, timeout: 500 };
@@ -103,14 +104,11 @@ test('clients app - a cancel frees the slot for the same client', async () => {
 test('a 408 retains the client slot while the handler runs', async () => {
   const limits = { units: { svc: { methods: { ignore: { client: 1 } } } } };
   await withApp(async (port) => {
-    const a = await connect(port);
-    try {
+    await withClient(connect(port), async (a) => {
       await assert.rejects(a.api.svc.ignore({ ms: 1500 }), { code: 408 });
       await assert.rejects(a.api.svc.ignore({ ms: 1 }), { code: 429 });
       const state = (await result(port, 'svc/state')).result;
       assert.strictEqual(state.ignoring, 1);
-    } finally {
-      a.close();
-    }
+    });
   }, servicesFile(limits));
 });

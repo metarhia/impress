@@ -166,10 +166,27 @@ test('config/server.js - domains on an unnamed protocol fails', async () => {
 
 const QUEUE = { concurrency: 4, size: 8, timeout: 100 };
 
-const servicesMessages = async (services) => {
+const sectionMessages = async (section, value) => {
   const config = await loadConfig();
-  config.services = services;
-  return collectConfigErrors(config);
+  return collectConfigErrors({ ...config, [section]: value });
+};
+
+const testSection = (section, valid, invalid, prefix = '') => {
+  const file = `config/${section}.js`;
+  for (const [name, value] of valid) {
+    test(`${file} - ${prefix}${name} passes`, async () => {
+      assert.deepStrictEqual(await sectionMessages(section, value), []);
+    });
+  }
+  for (const [name, value, expected] of invalid) {
+    test(`${file} - ${prefix}${name} fails`, async () => {
+      const messages = await sectionMessages(section, value);
+      const text = messages.join('\n');
+      assert.ok(messages.length > 0, 'no messages');
+      assert.ok(text.includes(expected), text);
+      assert.ok(text.includes(`application/${file}`), text);
+    });
+  }
 };
 
 const SERVICES_VALID = [
@@ -220,12 +237,6 @@ const SERVICES_VALID = [
     },
   ],
 ];
-
-for (const [name, services] of SERVICES_VALID) {
-  test(`config/services.js - ${name} passes`, async () => {
-    assert.deepStrictEqual(await servicesMessages(services), []);
-  });
-}
 
 const SERVICES_INVALID = [
   [
@@ -368,21 +379,7 @@ const SERVICES_INVALID = [
   ],
 ];
 
-for (const [name, services, expected] of SERVICES_INVALID) {
-  test(`config/services.js - ${name} fails`, async () => {
-    const messages = await servicesMessages(services);
-    const text = messages.join('\n');
-    assert.ok(messages.length > 0, 'no messages');
-    assert.ok(text.includes(expected), text);
-    assert.ok(text.includes('application/config/services.js'), text);
-  });
-}
-
-const protectionMessages = async (protection) => {
-  const config = await loadConfig();
-  config.protection = protection;
-  return collectConfigErrors(config);
-};
+testSection('services', SERVICES_VALID, SERVICES_INVALID);
 
 const PROTECTION_VALID = [
   ['absent', undefined],
@@ -401,12 +398,6 @@ const PROTECTION_VALID = [
   ['session auto', { session: 'auto' }],
   ['largest timeout', { timeout: 2147483647 }],
 ];
-
-for (const [name, protection] of PROTECTION_VALID) {
-  test(`config/protection.js - ${name} passes`, async () => {
-    assert.deepStrictEqual(await protectionMessages(protection), []);
-  });
-}
 
 const PROTECTION_INVALID = [
   [
@@ -440,15 +431,7 @@ const PROTECTION_INVALID = [
   ['array section', [], 'protection'],
 ];
 
-for (const [name, protection, expected] of PROTECTION_INVALID) {
-  test(`config/protection.js - ${name} fails`, async () => {
-    const messages = await protectionMessages(protection);
-    const text = messages.join('\n');
-    assert.ok(messages.length > 0, 'no messages');
-    assert.ok(text.includes(expected), text);
-    assert.ok(text.includes('application/config/protection.js'), text);
-  });
-}
+testSection('protection', PROTECTION_VALID, PROTECTION_INVALID);
 
 const HTTP = ['http/1.1'];
 const NETWORK_PLAN = {
@@ -475,14 +458,6 @@ const OWNER_VALID = [
     },
   ],
 ];
-
-for (const [name, server] of OWNER_VALID) {
-  test(`config/server.js - owner: ${name} passes`, async () => {
-    const config = await loadConfig();
-    config.server = server;
-    assert.deepStrictEqual(collectConfigErrors(config), []);
-  });
-}
 
 const OWNER_INVALID = [
   [
@@ -527,16 +502,7 @@ const OWNER_INVALID = [
   ],
 ];
 
-for (const [name, server, expected] of OWNER_INVALID) {
-  test(`config/server.js - owner: ${name} fails`, async () => {
-    const config = await loadConfig();
-    config.server = server;
-    const messages = collectConfigErrors(config);
-    const text = messages.join('\n');
-    assert.ok(text.includes(expected), text);
-    assert.ok(text.includes('application/config/server.js'), text);
-  });
-}
+testSection('server', OWNER_VALID, OWNER_INVALID, 'owner: ');
 
 test('config/server.js - planned threads carry owner', () => {
   const server = {

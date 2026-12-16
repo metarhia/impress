@@ -6,16 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const fsp = require('node:fs').promises;
 
+const { quiet } = require('./helpers/host.js');
 const { Planner } = require('../lib/planner.js');
 
-const mockConsole = {
-  info() {},
-  warn() {},
-  error() {},
-};
-
 const CONFIG = { concurrency: 5, size: 20, timeout: 1000 };
-const OPTIONS = { applications: new Map(), console: mockConsole };
+const OPTIONS = { applications: new Map(), console: quiet };
 
 const makeDir = async () =>
   fsp.mkdtemp(path.join(os.tmpdir(), 'impress-planner-'));

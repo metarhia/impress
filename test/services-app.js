@@ -11,6 +11,7 @@ const {
   call,
   result,
   withApp,
+  withClient,
 } = require('./helpers/services-harness.js');
 
 test('service discovery works without a system/introspect file', async () => {
@@ -19,29 +20,29 @@ test('service discovery works without a system/introspect file', async () => {
   };
   await withApp(
     async (port) => {
-      const http = await Metacom.connect(`http://127.0.0.1:${port}/api`);
-      try {
-        await http.load('svc');
-        assert.strictEqual(await http.api.svc.file(), 2);
-        assert.strictEqual(await http.api.svc.echo({ text: 'ok' }), 'ok');
-      } finally {
-        http.close();
-      }
-      const host = await Metacom.connect(`ws://127.0.0.1:${port}/api`);
-      try {
-        await host.load('svc', 'svc.2', 'temp');
-        assert.strictEqual(await host.api.svc.echo({ text: 'hi' }), 'hi');
-        assert.strictEqual(await host.api.svc.file(), 2);
-        assert.strictEqual(await host.api['svc.2'].file(), 2);
-        assert.strictEqual(await host.api.temp.one(), 'hidden');
-        await host.api.svc.leave();
-        await assert.rejects(host.api.svc.echo({ text: 'gone' }), {
-          code: 404,
-        });
-        assert.strictEqual(await host.api.svc.file(), 2);
-      } finally {
-        host.close();
-      }
+      await withClient(
+        Metacom.connect(`http://127.0.0.1:${port}/api`),
+        async (http) => {
+          await http.load('svc');
+          assert.strictEqual(await http.api.svc.file(), 2);
+          assert.strictEqual(await http.api.svc.echo({ text: 'ok' }), 'ok');
+        },
+      );
+      await withClient(
+        Metacom.connect(`ws://127.0.0.1:${port}/api`),
+        async (host) => {
+          await host.load('svc', 'svc.2', 'temp');
+          assert.strictEqual(await host.api.svc.echo({ text: 'hi' }), 'hi');
+          assert.strictEqual(await host.api.svc.file(), 2);
+          assert.strictEqual(await host.api['svc.2'].file(), 2);
+          assert.strictEqual(await host.api.temp.one(), 'hidden');
+          await host.api.svc.leave();
+          await assert.rejects(host.api.svc.echo({ text: 'gone' }), {
+            code: 404,
+          });
+          assert.strictEqual(await host.api.svc.file(), 2);
+        },
+      );
     },
     {},
     null,
@@ -58,14 +59,14 @@ test('an explicit system/introspect controls service discovery', async () => {
   };
   await withApp(
     async (port) => {
-      const host = await Metacom.connect(`ws://127.0.0.1:${port}/api`);
-      try {
-        await host.load('svc');
-        assert.strictEqual(await host.api.svc.echo({ text: 'ok' }), 'ok');
-        assert.strictEqual(host.api.svc.state, undefined);
-      } finally {
-        host.close();
-      }
+      await withClient(
+        Metacom.connect(`ws://127.0.0.1:${port}/api`),
+        async (host) => {
+          await host.load('svc');
+          assert.strictEqual(await host.api.svc.echo({ text: 'ok' }), 'ok');
+          assert.strictEqual(host.api.svc.state, undefined);
+        },
+      );
     },
     {},
     null,

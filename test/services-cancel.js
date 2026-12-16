@@ -9,6 +9,7 @@ const {
   untilState,
   requestStop,
   withApp,
+  withClient,
 } = require('./helpers/services-harness.js');
 
 const connect = async (port) => {
@@ -20,24 +21,20 @@ const connect = async (port) => {
 test('shutdown sends the final plain WebSocket reply', async () => {
   const config = { 'services.js': '({ grace: 0, timeout: 10000 });' };
   await withApp(async (port, app) => {
-    const metacom = await connect(port);
-    try {
+    await withClient(connect(port), async (metacom) => {
       const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
       const state = await untilState(port, (item) => item.started.length > 0);
       assert.deepStrictEqual(state.started, [20000]);
       requestStop(app.child);
       assert.deepStrictEqual(await reply, { aborted: 503 });
       assert.strictEqual(await app.state.exited, 0, app.state.output);
-    } finally {
-      metacom.close();
-    }
+    });
   }, config);
 });
 
 test('services cancel - a cancel packet aborts the handler', async () => {
   await withApp(async (port) => {
-    const metacom = await connect(port);
-    try {
+    await withClient(connect(port), async (metacom) => {
       const controller = new AbortController();
       const options = { signal: controller.signal, timeout: 0 };
       const call = metacom.api.svc.long({ ms: 20000 }, options);
@@ -46,9 +43,7 @@ test('services cancel - a cancel packet aborts the handler', async () => {
       await assert.rejects(call);
       const state = await untilState(port, (item) => item.aborted.length > 0);
       assert.deepStrictEqual(state.aborted, ['ECANCELED']);
-    } finally {
-      metacom.close();
-    }
+    });
   });
 });
 
