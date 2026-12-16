@@ -43,6 +43,8 @@
   call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
   They ran without a pause
+- Run application tests when the first group is a redirect with
+  `application: true`. The run passed without any tests
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 
