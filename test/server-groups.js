@@ -148,6 +148,10 @@ test('server groups - ports entries and balance targets', () => {
   assert.deepStrictEqual(threads[2].domains, ['api.example']);
   assert.deepStrictEqual(threads[3].domains, []);
   assert.strictEqual(threads[3].redirect, 'https');
+  assert.deepStrictEqual(threads[3].target, {
+    protocol: 'https',
+    ports: [8001],
+  });
   assert.strictEqual(threads[3].application, false);
   assert.strictEqual(threads[3].cors, null);
 });
@@ -579,9 +583,9 @@ test('server groups - balance chooses a port of the named group', async () => {
 test('server groups - https redirect answers 301', async () => {
   const port = await reservePort();
   await withApp(redirectSource(port), async () => {
-    const posted = await readResponse(port, 'POST', 'xxii.chat:444', '/room');
+    const posted = await readResponse(port, 'POST', 'xxii.chat:80', '/room');
     assert.strictEqual(posted.status, 301, posted.location);
-    assert.strictEqual(posted.location, 'https://xxii.chat:444/room');
+    assert.strictEqual(posted.location, 'https://xxii.chat/room');
     assert.strictEqual(posted.text, '');
     const got = await readResponse(port, 'GET', 'xxii.chat', '/room?x=1');
     assert.strictEqual(got.status, 301, got.location);
@@ -713,15 +717,17 @@ const readH2 = (port, headers, payload = '') =>
     const req = session.request(headers);
     const chunks = [];
     let status = 0;
+    let location = '';
     req.on('response', (head) => {
       status = head[':status'] ?? 0;
+      location = head.location ?? '';
     });
     req.on('data', (chunk) => {
       chunks.push(chunk);
     });
     req.on('end', () => {
       const body = Buffer.concat(chunks).toString();
-      finish(null, { status, body });
+      finish(null, { status, body, location });
     });
     req.once('error', (error) => {
       finish(error, null);
@@ -789,5 +795,67 @@ test('server groups - one tls port serves h2 and websocket', async () => {
       assert.strictEqual(ws.packet.result, 5);
     },
     { prepare: prepareApi },
+  );
+});
+
+const readHttps = (port, method, route) =>
+  new Promise((resolve, reject) => {
+    const req = https.request({
+      host: '127.0.0.1',
+      port,
+      method,
+      path: route,
+      servername: 'localhost',
+      rejectUnauthorized: false,
+      headers: { Host: `localhost:${port}`, Connection: 'close' },
+      timeout: 3000,
+    });
+    req.once('response', (res) => {
+      res.resume();
+      const { statusCode: status, headers } = res;
+      res.once('end', () => resolve({ status, location: headers.location }));
+    });
+    req.once('timeout', () => req.destroy(new Error(`timeout ${port}`)));
+    req.once('error', reject);
+    req.end();
+  });
+
+test('server groups - balance and redirect over tls and h2', async () => {
+  const edge = await reservePort();
+  const web = await reservePort();
+  const api = await reservePort();
+  const secure = { tls: true, domains: ['localhost'], host: '127.0.0.1' };
+  const both = ['h2', 'http/1.1'];
+  const source = toSection({
+    edge: { ...secure, ports: [edge], protocols: both, balance: 'api' },
+    web: { ...secure, ports: [web], protocols: both, redirect: 'https' },
+    api: { ...secure, ports: [api], protocols: ['http/1.1'] },
+  });
+  const prepare = (dir) => writeNamedCert(dir, 'localhost', 'localhost');
+  const target = `https://localhost:${api}/picked?x=1`;
+  await withApp(
+    source,
+    async (read) => {
+      const authority = `localhost:${edge}`;
+      const get = { ':path': '/picked?x=1', ':authority': authority };
+      const sent = await readH2(edge, get);
+      assert.strictEqual(sent.status, 302, plain(read()));
+      assert.strictEqual(sent.location, target);
+      const post = await readH2(edge, { ...get, ':method': 'POST' });
+      assert.strictEqual(post.status, 307);
+      assert.strictEqual(post.location, target);
+      const plainGet = await readHttps(edge, 'GET', '/picked?x=1');
+      assert.strictEqual(plainGet.status, 302);
+      assert.strictEqual(plainGet.location, target);
+      const route = { ':path': '/room', ':authority': `localhost:${web}` };
+      const secure = `https://localhost:${edge}/room`;
+      const moved = await readH2(web, route);
+      assert.strictEqual(moved.status, 301);
+      assert.strictEqual(moved.location, secure);
+      const movedPlain = await readHttps(web, 'POST', '/room');
+      assert.strictEqual(movedPlain.status, 301);
+      assert.strictEqual(movedPlain.location, secure);
+    },
+    { prepare },
   );
 });

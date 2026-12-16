@@ -97,6 +97,11 @@
   gone. Process changes in order within each folder so a late read cannot
   bring back a removed certificate. Certificates and `resources` ignore
   `cache.maxFileSize`.
+- Open balance and redirect groups with the `Listener` of Metacom, so `tls`
+  and `domains` apply to them.
+- Redirect to the first port of the first group with `tls`, or to 443
+  without one, instead of the port of the plain group. Keep IPv6 hosts such
+  as `[::1]` in redirects.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
 - Scheduler: start stored tasks when all applications have started, so a

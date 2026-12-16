@@ -145,7 +145,9 @@ Each key names a group. Each `ports` entry creates one thread. Use
 listening on both ports. Metacom handles `http/1.1` and `h2`. Dependencies
 advertise other protocols through `metarhia.protocols` in their package
 manifests. A group can override the network defaults, balance another
-group or redirect to HTTPS.
+group or redirect to HTTPS. A redirect leads to the first port of the first
+group with `tls`, or to 443 without one. Balance and redirect groups listen
+like the others, so `tls` and `domains` apply to them too.
 `timeouts.request` of the group limits the execution of its methods. A
 method that runs out of time is answered with 408.
 
