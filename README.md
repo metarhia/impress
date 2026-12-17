@@ -61,6 +61,19 @@ const main = async () => {
 main().catch(console.error);
 ```
 
+Use API files for methods with declarative parameters and return values.
+Use [registered services](#services) to expose an existing library or a
+handler that closes over state created at startup.
+
+The directory `api/math` is version 1 and `api/math.2` is version 2.
+Unversioned calls, discovery and the internal methods of `api.math` use
+the highest version that has methods. Removing its last method brings
+back the previous version. When files return, the first method makes that
+version available again.
+
+A call without arguments, or with `null` for them, counts as one with an empty
+object, for API files, registered services and the guard alike.
+
 ## Broken files
 
 Files in `schemas`, `lib`, `db`, `bus` and `domain` are code that the whole
@@ -88,6 +101,51 @@ named `start.js` and `stop.js` describe remote methods only.
 
 Schemas are the files of the directory `schemas` itself. A directory in it is
 ignored, at the start and when it changes.
+
+## Errors
+
+A method reports an expected failure by returning an error or a
+`DomainError`, or by throwing an `Error` with a numeric code. The client
+gets its message and code. Any other exception thrown by a method, its
+`validate` or a registered service is answered with code 500 and the text
+`Internal Server Error`. Its message and stack go to the server log. That
+includes exceptions with a code of their own that are not made with the
+`Error` of the application (the one of Metautil), such as a `DOMException`, a
+timeout of `node:dns`, an error of a database driver, or one that
+`application.invoke` or another server has answered. Catch such an error and
+return or throw your own to tell the client about it. Only a job that runs out
+of `workers.timeout` is answered as a timeout without that, like a method.
+
+When a method or a job runs out of time, the client gets an error with the code
+`408`. Over HTTP the status of the reply is 504 and only the body has the code
+`408`, since that status would let a browser send the request again by itself.
+The work can still go on after this answer. For work that must not be done
+twice, take a key from the client and keep it with the result.
+
+```js
+({
+  access: 'public',
+  method: async ({ id }) => {
+    const account = await domain.accounts.find(id);
+    if (!account) return new Error('No such account', { code: 404 });
+    if (account.locked) throw new Error('Account is locked', { code: 403 });
+    return account.profile;
+  },
+});
+```
+
+Arguments that do not match `parameters` are answered with code 400 and
+the first ten mismatches. A result that does not match `returns` is a fault
+of the server and is answered 500. A timeout keeps the code 408 and its message,
+and a call refused for missing protection keeps `EPROTECTION`.
+
+Impress writes the message of an error to the log on one line of at most 1000
+characters, followed by the frames of its stack and by its causes. Line breaks
+and other control characters, which a client can send in its arguments, are
+escaped as `\u{a}`, also in URLs and in the names of fields that did not match.
+The answer to the client keeps these names as they are. Errors of loading a file
+of the application keep the lines of source that they show. What the application
+itself writes with `console` stays as it is.
 
 ## Configuration
 
@@ -230,6 +288,25 @@ other than browsers do, is accepted.
 The limits of a client and of connections and the check of origins need a
 Metacom that knows them. An older one ignores them and has other defaults.
 
+The built-in provider in `api.auth.provider` makes tokens of `length` from
+`characters` in `sessions.js`, the last four being a checksum with `secret`.
+The start stops unless `length` is at least 36, there are at least 16
+different `characters` and `secret` is not empty. Sessions stay in memory
+and expire when unused for `expire` milliseconds from `sessions.js`. Each call
+made in a session counts as its use. After that a `session` method returns
+403 on an open connection too, while public methods can start a new session.
+Zero keeps sessions until they are deleted. Deleting a session signs it out
+on every open connection that uses it. A call that waits in a queue checks
+its session again before it runs, and answers 403 if the session has ended
+or the connection has started another one.
+
+Set `owner: true` on one application group with a single thread if it should
+own a storage root. Guard storage startup with `application.worker.owner`.
+Calls to a service registered only there return 404 on other threads.
+Impress waits for the old owner to exit before starting a replacement.
+The application must route requests to that thread and ensure that no other
+process opens the same directory.
+
 Optional `cache.js` controls the static file cache. `maxFileSize` limits the
 size of a single cached file. Larger files in `static` are read from the disk
 for each request. Files in `resources` are always loaded whole, since
@@ -251,6 +328,289 @@ the directory `.well-known` and the pages that Impress answers with:
 status, such as `.404.html`, of the nearest directory above the path that
 has one. These are served by their own name too. A link shows what it leads to
 inside of `static`, names that begin with a dot included.
+
+## Services
+
+For example, `application/lib/counter/start.js` can expose a counter local to
+one server thread.
+
+```js
+async () => {
+  if (!application.worker.server) return;
+  let count = 0;
+  application.register('counter', {
+    next: async () => ++count,
+    current: async () => count,
+  });
+};
+```
+
+`application.register(unit, methods, options)` exposes the listed functions
+as `method(args, context)`. Supply an object with at least one method.
+Unit and method names must be nonempty and exclude `.` and `/`. Registration
+requires a thread serving the application and ends when shutdown starts.
+
+Impress reads the handlers and options once and validates the entire group
+before installing it. If registration fails, the previous methods remain
+available. The returned function removes only registrations that still
+belong to this call. A later replacement survives.
+
+Registered methods take priority over API files of the same name. Removing
+a registration reveals the file again. The built-in `system/introspect`
+combines both sources for `client.load('unit', 'unit.2')`. An explicit
+`system/introspect` method can override discovery. One call describes up to
+64 names of units and answers 400 to a longer list, also when a method of
+the application calls `application.introspect`. Names that differ only after
+the version are described once.
+
+Registered methods default to `access: 'public'`. Choose `access: 'session'`
+to require an application session. API files default to session access.
+The independent `protect: true` option requires a sealed network call.
+See [protection of connections](#protection-of-connections).
+
+### Limits and shutdown
+
+Optional `application/config/services.js` sets limits for registered
+services. Its `client` limits API files too, is 256 without a setting or
+without the file, and `0` switches it off. Durations are in milliseconds.
+
+```js
+({
+  timeout: 5000,
+  grace: 2500,
+  queue: { concurrency: 100, size: 1000, timeout: 3000 },
+  client: 256,
+  units: {
+    globalstorage: {
+      client: 32,
+      methods: {
+        readRanges: {
+          timeout: 0,
+          client: 8,
+          queue: { concurrency: 16, size: 64, timeout: 3000 },
+        },
+      },
+    },
+  },
+});
+```
+
+1. Each configured `client` limit counts queued and running calls of one
+   visitor. All three scopes apply together. Exceeding any limit returns
+   429 before admission. The section's `client` also covers API files and
+   discovery. By default Impress counts calls by IPv4 address or IPv6
+   `/64` network, using `context.client.source` (see `trustedProxies`).
+   Visitors behind a proxy that is not listed there share one count.
+   IPv4-mapped IPv6 addresses share the count of the IPv4 address.
+   The application can name another key, such as a signed-in account.
+
+   ```js
+   application.setLimitKey((context) => accounts.get(context.client));
+   ```
+
+   The function runs before admission for every call that a limit covers.
+   Impress uses a non-empty string as given. Return `undefined` or `''` for
+   the default. Keys and addresses share one space, so prefix account IDs
+   if they can look like an address or subnet. An exception in the function
+   refuses the call with 503 and the status text, and its stack goes to the
+   server log.
+
+   An application can also decide whether a call may run at all, such as
+   by the state of the account, in one place for every method:
+
+   ```js
+   application.setGuard(async (context, { unit }) => {
+     if (unit === 'auth') return null;
+     const blocked = await isBlocked(context);
+     return blocked ? new Error('Account is blocked', { code: 403 }) : null;
+   });
+   ```
+
+   The guard runs for every call of a client: API files, plugins,
+   registered services and the built-in `system/introspect`. It runs after
+   admission and within the timeout, before the arguments are checked and
+   before `validate`. `unit` has no version. Returning nothing lets the call
+   run. A returned error is the answer with its text and code. A thrown one
+   is answered like a thrown error of a method. Calls between threads, from
+   `application.invoke` or the scheduler, do not pass it. Only one guard can
+   be set.
+
+2. Acquire the method queue, then the unit queue, then the application
+   queue. A busy method leaves shared capacity available to other methods.
+   A unit queue replaces the section's default unit queue. A method queue
+   adds a separate limit. `size` bounds waiting calls and `queue.timeout`
+   bounds each wait. Zero means fail immediately if all slots are busy.
+3. The execution timer starts after admission. The first defined timeout
+   wins in this order — method, unit, services, `timeouts.request` of the
+   server group, `network.timeouts.request`. An API file sets its own
+   with `timeout`, and its own queue with `queue`. A value that no timer or
+   queue can use makes the file broken.
+   A service timeout of zero disables the timer and requires a configured
+   queue at that scope or above it.
+4. Cancellation, disconnect, timeout and shutdown reach `context.signal`.
+   A queued cancellation immediately frees its place. A timeout aborts the
+   signal with `ETIMEOUT` and answers with the code 408. Running handlers
+   retain their queue slots and client counts until they settle. Pass the
+   signal to cancellable operations and finish any pending cleanup before
+   returning.
+
+Shutdown rejects new and queued calls with 503. Active handlers get `grace`
+milliseconds to finish, then receive an abort with code 503. The default
+grace is half of `lifecycle.stop` rounded down and must be shorter than
+that outer deadline. Impress waits for handlers before closing listeners,
+connections, domain modules, storage and libraries. A handler that ignores
+its signal can delay shutdown until the main process forces exit.
+
+Before closing the listener, Impress gives Metacom half of the remaining time
+in `lifecycle.stop` to seal pending replies and finish local writes, and then
+half of what is left to close the connections. The rest is for the `stop`
+hooks, storage and libraries, so a client that does not read its reply can not
+keep them from running. If a wait expires, Impress logs a warning and
+continues shutdown. The client can still disconnect before receiving a reply.
+Check the stored result before retrying a write whose outcome is unknown.
+
+## Protection of connections
+
+Impress serves ordinary traffic over TLS or plain HTTP as configured. Selected
+methods can additionally be sealed in an endpoint session that authenticates
+the client by its own key, whatever terminates TLS in front of the
+application. The mechanism is Metacom's (see its "Protection of a connection"
+and "Sealed traffic" sections); Impress supplies the policy of the application
+server from configuration and from start hooks. By default nothing is
+selected, no session is offered and traffic is unchanged.
+
+Optional `config/protection.js` sets the responder side of the session and the
+selection:
+
+```js
+({
+  session: 'auto', // 'off', 'auto' (default) or 'required'
+  requireKey: true, // the client must present a key that trusted or verify accept
+  names: ['wss://node.example.com'], // audiences answered, any when empty
+  protect: ['globalstorage', 'chat/send'], // units or unit/method names
+  timeout: 10000, // handshake ms, default 10000
+});
+```
+
+Every field is optional; an unknown key, a `null`, a value of the wrong type,
+a `protect` entry that is not `unit` or `unit/method` (`'*'` and versions are
+not accepted) and a `timeout` outside 1 to 2147483647 fail start.
+`session: 'required'` needs an `identity` and `requireKey` needs `trusted` or
+`verify`, given as below; start fails without them.
+
+Keys and callbacks are given by code, in a start hook:
+
+```js
+application.setProtection({
+  identity: { publicKey, privateKey, credential },
+  trusted: ['sha-256:5d41...'], // accepted client keys, optional
+  verify: async (peer) => isKnownDevice(peer), // judges a client key, optional
+});
+```
+
+- `identity` is the server key: `{ publicKey, privateKey }` or
+  `{ publicKey, sign }` with an optional JSON `credential`, Ed25519 or ECDSA
+  P-256, or a function that returns one. Without an identity the server
+  answers a client's hello with `unsupported`, so protected methods can not be
+  called over the network. `trusted` and `verify` judge client keys, as in
+  Metacom.
+- It works only in a start hook, before the application server exists. It
+  throws when called again, once the server exists (for example from a
+  `started` handler or a call), while the application shuts down, and on
+  threads that have no application server, such as pool workers. Start hooks
+  run on pool workers too, so a hook that runs on every thread guards the call
+  with `application.worker.server`, which is `true` exactly on the threads
+  that serve the application. Do not guard it with `application.worker.owner`:
+  every application server thread builds its own Server and needs its own
+  identity, and a thread without one answers a client's hello with
+  `unsupported`, so its protected methods are unreachable. Storage
+  registration stays behind `application.worker.owner`, but the identity must
+  be available on every server thread, so it can not live only in the owner's
+  storage.
+- Metacom checks the key pair before the listener opens a port. A mismatched
+  pair or a public key that cannot be exported fails startup. Metacom calls
+  an identity factory once at startup and again for each handshake. A custom
+  `sign` hook signs only real handshake transcripts. Metacom verifies each
+  signature against the current public key.
+
+A method is protected when `config/protection.js` lists its unit or
+`unit/method`, or when it is registered with `protect`:
+
+```js
+application.register('unit', { method }, { access, protect: true });
+```
+
+`protect` must be a boolean, and `register` still rejects any other unknown
+option. Config entries apply to API files and to registered methods of the
+unit, and `protect: true` to the methods of that registration. The server
+selection is their union, read live: an unregistered method is no longer
+protected, nor exposed, and a newer registration of the name decides for
+itself. The selection also covers the names of events, listed by unit or
+`unit/event` in the config.
+
+- A protected method never runs for an unsealed call over a network link: the
+  caller gets `EPROTECTION` over WebSocket, and 403 with `EPROTECTION` over
+  HTTP, which carries no session. A local link, which is not a network, runs
+  it.
+- The selection function is synchronous and Metacom asks it for every name,
+  `system/introspect` included. Impress answers `false` for what is not
+  selected, so introspection stays open unless `system` or
+  `system/introspect` is listed. Introspection lists protected methods too.
+- A sealed call runs with `context.sealed === true` and the session in
+  `context.protection`, in API files and in registered methods alike;
+  `application.server.protocol` stays `'http'` or `'https'`. Authorize by
+  `context.protection.endpoint.peer` only calls with `context.sealed`:
+  `peer` names the key that completed the handshake, and whoever terminates
+  TLS or relays an unencrypted hop can write unsealed packets on the same
+  connection.
+
+```js
+async ({ text }, context) => {
+  const { peer } = context.protection.endpoint;
+  if (!context.sealed || !peer) {
+    throw new Error('Sealed calls by key only', { code: 403 });
+  }
+  return chat.post(peer.fingerprint, text);
+};
+```
+
+### Binding application data to the session
+
+A handler can derive bytes that only the two ends of the connection's endpoint
+session can compute, to bind application data, such as a sign-in proof, to
+that session. A proof signed over these bytes is useless in any other
+session, even when a relay forwards it:
+
+```js
+async ({ challenge }, context) => {
+  const label = 'chat.example/signin';
+  const expected = await context.exportBinding(label, challenge);
+  // context.client.exportBinding(label, challenge) is the same
+  return verifyProof(expected);
+};
+```
+
+- `context.exportBinding(label, context)` and
+  `context.client.exportBinding(label, context)` are Metacom's, in API files
+  and in registered methods alike: 32 bytes, equal to what the client gets
+  from `metacom.exportBinding` with the same `label` and `context`. Metacom's
+  "Binding application data to the session" gives the derivation and the
+  limits: a `label` of 1 to 64 visible ASCII characters, a `context` of at
+  most 1024 bytes. A `Uint8Array` created in an API file or a hook is
+  accepted as `context`.
+- It is not part of `context.protection`, which describes the session and
+  never carries a secret. The session's secret stays inside Metacom, and
+  Impress builds, logs and reports nothing that holds the bytes.
+- It rejects with `EPROTECTION` without an established session: the server
+  has `session: 'off'`, the client did not offer one or was refused, the
+  session is pending, failed or ended, or the call came over HTTP, which
+  carries none. The call itself need not be sealed, but the session must
+  exist, and a client starts it with its first sealed call.
+- An internal `application.invoke` context has no client and so no binding.
+- Name labels after the application, such as `chat.example/signin`, so that
+  bytes made for one purpose are never accepted for another. The `metacom/`
+  prefix is reserved for Metacom and is refused.
+- Treat the bytes as secret if you use them as a key.
 
 ## Threads
 
