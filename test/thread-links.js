@@ -5,6 +5,9 @@ const assert = require('node:assert');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { once } = require('node:events');
+
+const { delay } = require('metautil');
 
 const app = require('./helpers/app.js');
 const { readFixture, toSection } = require('./helpers/section.js');
@@ -151,6 +154,59 @@ test('a closed supervisor output pipe permits graceful shutdown', async () => {
       const log = await fsp.readFile(path.join(logs, file), 'utf8');
       assert.doesNotMatch(log, /Uncaught exception:.*EPIPE/);
     }
+  } finally {
+    await app.removeApp(dir);
+  }
+});
+
+// More than the pipe holds, written by a thread while it stops
+const LAST_WORDS = {
+  'lib/words/stop.js': `async () => {
+    console.info('.'.repeat(1 << 20));
+    console.info('Last words of the thread');
+  };`,
+};
+
+test('thread links - the last lines reach a slow reader', async () => {
+  const dir = await writeApp(LAST_WORDS);
+  try {
+    const running = app.spawnApp(dir);
+    await app.started(running, RUN_LIMIT_MS);
+    running.child.stdout.pause();
+    app.requestStop(running.child);
+    await delay(1500);
+    running.child.stdout.resume();
+    const code = await app.exited(running, RUN_LIMIT_MS);
+    const output = app.plain(running.state.output);
+    const tail = output.slice(-1000);
+    assert.strictEqual(code, 0, tail);
+    assert.ok(output.includes('Last words of the thread'), tail);
+    assert.ok(output.includes('stopped by SIGTERM'), tail);
+  } finally {
+    await app.removeApp(dir);
+  }
+});
+
+test('thread links - an unread pipe does not hold the exit', async () => {
+  const lifecycle = { start: 30000, stop: 2000, watch: 1000, test: 10000 };
+  const files = { ...LAST_WORDS, 'config/lifecycle.js': toSection(lifecycle) };
+  const dir = await writeApp(files);
+  try {
+    const running = app.spawnApp(dir);
+    await app.started(running, RUN_LIMIT_MS);
+    running.child.stdout.pause();
+    const started = Date.now();
+    const exit = once(running.child, 'exit');
+    app.requestStop(running.child);
+    const timer = setTimeout(() => running.child.kill('SIGKILL'), 10000);
+    const [code, signal] = await exit;
+    clearTimeout(timer);
+    const elapsed = Date.now() - started;
+    running.child.stdout.resume();
+    await running.state.exited;
+    assert.strictEqual(signal, null);
+    assert.strictEqual(code, 0);
+    assert.ok(elapsed < 2000 + 1500, `${elapsed}ms`);
   } finally {
     await app.removeApp(dir);
   }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Write the last lines of the main thread and of the threads before the
+  exit also when the reader of stdout or stderr is slow, as long as the
+  `lifecycle.stop` of the shutdown allows. Lines past the buffer of a pipe
+  were lost before.
 - Application tests: report every failed test and subtest with the names
   of its parents, the message, the stack and the cause, also a thrown value
   that is not an error. A test that replaces methods of `console` hides no

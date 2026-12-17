@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { isError } = require('metautil');
+const { isError, delay } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
@@ -23,6 +23,8 @@ const REPORTER_PATH = `file://${path.join(__dirname, 'lib/reporter.js')}`;
 const LOG_PATH = path.join(PATH, 'log');
 const CTRL_C = 3;
 const RESTART_MS = 1000;
+const STOP_MS = 5000;
+const OUTPUT_STEP_MS = 10;
 const LOG_OPTIONS = { path: LOG_PATH, home: PATH, workerId: 0 };
 const CONTEXT = metavm.createContext({ process });
 const CFG_OPTIONS = { mode: process.env.MODE, context: CONTEXT };
@@ -39,7 +41,31 @@ const impress = {
   applications: new Map(),
   loaded: false,
   lastWorkerId: 0,
+  outputs: new Set(),
+  deadline: 0,
   startTimer: null,
+};
+
+// Output of threads passes the main thread and waits in its stdout for a
+// slow reader. A pipe of a thread ends with the thread or a stream error.
+for (const target of [process.stdout, process.stderr]) {
+  target.on('unpipe', (output) => impress.outputs.delete(output));
+}
+
+const isWritten = () => {
+  if (impress.outputs.size > 0) return false;
+  const streams = [process.stdout, process.stderr];
+  return streams.every((stream) => stream.writableLength === 0);
+};
+
+// The last lines tell why a server stopped. The wait ends at the deadline
+// of the shutdown, so a reader that never reads can not hold the process.
+const flushOutput = async () => {
+  const limit = impress.config?.lifecycle.stop ?? STOP_MS;
+  const deadline = impress.deadline || performance.now() + limit;
+  while (!isWritten() && performance.now() < deadline) {
+    await delay(OUTPUT_STEP_MS);
+  }
 };
 
 const exit = async (message, code) => {
@@ -47,6 +73,7 @@ const exit = async (message, code) => {
   impress.finalization = true;
   impress.console.info(message);
   if (impress.logger?.active) await impress.logger.close();
+  await flushOutput();
   process.exit(code);
 };
 
@@ -115,6 +142,8 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   const options = { trackUnmanagedFds, workerData, execArgv, transferList };
   const startedAt = performance.now();
   const worker = new Worker(WORKER_PATH, options);
+  impress.outputs.add(worker.stdout);
+  impress.outputs.add(worker.stderr);
   const link = new MetacomPeer({ port: port1 });
   const units = threadUnits(app, worker, kind);
   const names = Object.keys(units);
@@ -223,6 +252,7 @@ const loadApplications = async () => {
 
 const stop = async (signal = 'SIGINT', code = 0) => {
   impress.stopping = true;
+  impress.deadline = performance.now() + impress.config.lifecycle.stop;
   impress.planner?.close();
   const portsClosed = new Promise((resolve) => {
     impress.console.info('Graceful shutdown in worker 0');
