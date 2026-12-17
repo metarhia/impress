@@ -11,6 +11,7 @@ const { Api } = require('../lib/api.js');
 
 const application = createHost({
   calls: new Calls(),
+  services: { clientLimit: () => null },
   sandbox: metavm.createContext({ api: {} }),
   config: {},
   timeouts: {},
@@ -56,4 +57,40 @@ test('deleting an API file removes its method and signature', async () => {
   assert.strictEqual(api.collection.math[1].add, undefined);
   assert.strictEqual(app.sandbox.api.math.add, undefined);
   assert.strictEqual(api.signatures['math.1'].add, undefined);
+});
+
+test('deleting a unit file or directory removes its methods', async () => {
+  const app = { ...application, sandbox: { api: {} } };
+  const api = new Api('api', app);
+  const scripts = {
+    'calc.js': () => ({ mul: ({ a, b }) => a * b, div: ({ a, b }) => a / b }),
+    'math/add.js': () => ({ method: ({ a, b }) => a + b }),
+    'math/sub.js': () => ({ method: ({ a, b }) => a - b }),
+    'math.2/add.js': () => ({ method: ({ a, b }) => a + b + 0 }),
+  };
+  api.createScript = async (file) => scripts[api.relative(file)];
+  for (const name of Object.keys(scripts)) {
+    await api.change(path.join(api.path, name));
+  }
+  const { calc, math } = api.collection;
+  assert.deepStrictEqual(Object.keys(calc[1]), ['mul', 'div']);
+  assert.deepStrictEqual(Object.keys(math[1]), ['add', 'sub']);
+  const latest = app.sandbox.api.math.add;
+  assert.strictEqual(latest, math[2].add.method);
+
+  api.delete(path.join(api.path, 'calc.js'));
+  assert.deepStrictEqual(Object.keys(calc[1]), []);
+  assert.deepStrictEqual(Object.keys(app.sandbox.api.calc), []);
+  assert.deepStrictEqual(Object.keys(api.signatures['calc.1']), []);
+
+  // Version 2 still owns the internal name add
+  api.delete(path.join(api.path, 'math'));
+  assert.deepStrictEqual(Object.keys(math[1]), []);
+  assert.strictEqual(app.sandbox.api.math.add, latest);
+  assert.strictEqual(app.sandbox.api.math.sub, undefined);
+  assert.strictEqual(math[2].add.method, latest);
+
+  api.delete(path.join(api.path, 'math.2', 'readme.md'));
+  api.delete(path.join(api.path, 'math.2'));
+  assert.strictEqual(app.sandbox.api.math.add, undefined);
 });

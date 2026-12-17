@@ -9,7 +9,6 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
-const zlib = require('node:zlib');
 const { request } = require('./helpers/app.js');
 const { createHost } = require('./helpers/host.js');
 const { Static } = require('../lib/static.js');
@@ -52,57 +51,20 @@ const withFiles = async (files, run) => {
   }
 };
 
-const CASES = [
-  { name: 'should load static files correctly', length: 158 },
-  {
-    name: 'should compress correctly by gzip',
-    compressType: 'gzip',
-    length: 116,
-  },
-  {
-    name: 'should compress correctly by deflate',
-    compressType: 'deflate',
-    length: 104,
-  },
-  {
-    name: 'should compress correctly by brotli',
-    compressType: 'br',
-    length: 100,
-  },
-  {
-    name: 'should compress correctly by zstd',
-    compressType: 'zstd',
-    length: 109,
-  },
-];
+test('lib/static load - should load static files correctly', async () => {
+  const cache = new Static('lib', application);
+  assert.strictEqual(cache.files instanceof Map, true);
+  assert.strictEqual(cache.files.size, 0);
+  assert.strictEqual(cache.maxFileSize, -1);
+  assert.strictEqual(cache.get('/example/add.js'), undefined);
 
-for (const { name, compressType, length } of CASES) {
-  if (compressType === 'zstd' && !zlib.zstdCompress) continue;
-  test(`lib/static load - ${name}`, async () => {
-    const cache = new Static('lib', application, { compressType });
-    assert.strictEqual(cache.files instanceof Map, true);
-    assert.strictEqual(cache.files.size, 0);
-    assert.strictEqual(cache.ext, null);
-    assert.strictEqual(cache.maxFileSize, -1);
-    assert.strictEqual(cache.get('/example/add.js'), undefined);
-
-    await cache.load();
-    assert.strictEqual(cache.files.size, 13);
-    const file = cache.get('/example/add.js');
-    assert.strictEqual(file.data instanceof Buffer, true);
-    assert.strictEqual(file.data.length, length);
-    assert.strictEqual(cache.get('/example/unknown.js'), undefined);
-    assert.strictEqual(cache.ext, null);
-    assert.strictEqual(cache.maxFileSize, 10000000);
-  });
-}
-
-test('lib/static - should throw error on unsupported compression', async () => {
-  assert.throws(() => {
-    new Static('lib', application, {
-      compressType: 'unsupported',
-    });
-  }, new Error('Unsupported compression type unsupported'));
+  await cache.load();
+  assert.strictEqual(cache.files.size, 13);
+  const file = cache.get('/example/add.js');
+  assert.strictEqual(file.data instanceof Buffer, true);
+  assert.strictEqual(file.data.length, 158);
+  assert.strictEqual(cache.get('/example/unknown.js'), undefined);
+  assert.strictEqual(cache.maxFileSize, 10000000);
 });
 
 const ABORTED = 'lib/static - an aborted download closes its file';
@@ -220,5 +182,85 @@ test('lib/static - forgets the files of a moved directory', async () => {
     assert.strictEqual(moved.status, 404);
     const other = await get('/ab.txt');
     assert.strictEqual(other.text, 'other');
+  });
+});
+
+test('lib/static - answers ranges of files kept in memory', async () => {
+  const files = { 'static/small.txt': '0123456789' };
+  await withFiles(files, async (get, place) => {
+    assert.ok(place.get('/small.txt').data);
+    const part = await get('/small.txt', { range: 'bytes=2-4' });
+    assert.strictEqual(part.status, 206);
+    assert.strictEqual(part.text, '234');
+    assert.strictEqual(part.headers['content-range'], 'bytes 2-4/10');
+    assert.strictEqual(part.headers['content-length'], '3');
+    const whole = await get('/small.txt');
+    assert.strictEqual(whole.status, 200);
+    assert.strictEqual(whole.text, files['static/small.txt']);
+    assert.strictEqual(whole.headers['accept-ranges'], 'bytes');
+    const outside = await get('/small.txt', { range: 'bytes=10-' });
+    assert.strictEqual(outside.status, 416);
+  });
+});
+
+test('lib/static - decodes the names of files', async () => {
+  const files = {
+    'static/a b.txt': 'small',
+    'static/large name.txt': 'read from the disk',
+    'static/файл.txt': 'cyrillic',
+  };
+  await withFiles(files, async (get) => {
+    const small = await get('/a%20b.txt');
+    assert.strictEqual(small.status, 200);
+    assert.strictEqual(small.text, 'small');
+    const large = await get('/large%20name.txt?v=1');
+    assert.strictEqual(large.status, 200);
+    assert.strictEqual(large.text, files['static/large name.txt']);
+    const named = await get(`/${encodeURIComponent('файл')}.txt`);
+    assert.strictEqual(named.text, 'cyrillic');
+  });
+});
+
+test('lib/static - a broken encoding is answered 400', async () => {
+  await withFiles({ 'static/file.txt': 'file' }, async (get) => {
+    for (const url of ['/%E0%A4%A', '/%', '/file%ZZ.txt']) {
+      const { status } = await get(url);
+      assert.strictEqual(status, 400, url);
+    }
+  });
+});
+
+test('lib/static - encoded dots never leave the directory', async () => {
+  const files = {
+    'static/file.txt': 'a file read from the disk',
+    'static-private/secret.txt': 'secret',
+    'package.json': '{}',
+  };
+  await withFiles(files, async (get) => {
+    const urls = [
+      '/%2e%2e/static-private/secret.txt',
+      '/%2E%2E%2Fstatic-private%2Fsecret.txt',
+      '/any/%2e%2e/%2e%2e/package.json',
+      '/%2e%2e%5cstatic-private%5csecret.txt',
+    ];
+    for (const url of urls) {
+      const { status, text } = await get(url);
+      assert.strictEqual(status, 404, url);
+      assert.ok(!text.includes('secret'), url);
+    }
+    const found = await get('/any/%2e%2e/file.txt');
+    assert.strictEqual(found.text, files['static/file.txt']);
+  });
+});
+
+test('lib/static - an empty file is served', async () => {
+  const files = { 'static/empty.txt': '' };
+  await withFiles(files, async (get) => {
+    const whole = await get('/empty.txt');
+    assert.strictEqual(whole.status, 200);
+    assert.strictEqual(whole.text, '');
+    assert.strictEqual(whole.headers['content-length'], '0');
+    const part = await get('/empty.txt', { range: 'bytes=0-' });
+    assert.strictEqual(part.status, 416);
   });
 });

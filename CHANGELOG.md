@@ -2,6 +2,70 @@
 
 ## [Unreleased]
 
+- Answer an exception thrown by a method, its `validate` or a registered
+  service with 500 and the status text unless it has a numeric code. The
+  message and stack stay in the server log. Returned errors, timeouts and
+  `EPROTECTION` keep their text. Arguments that do not match `parameters`
+  are answered 400, and a result that does not match `returns` gets 500.
+  To show a thrown message to the client, give the error a numeric code or
+  return it.
+- Add optional `trustedProxies` to server groups and pass it to Metacom, so
+  that `context.client.source` is the visitor's address behind an HTTP
+  proxy. A wrong entry stops the start with the path of the setting.
+- Breaking: `client` limits of `services.js` count the calls of a visitor,
+  not of a connection: the key that `application.setLimitKey(fn)` names,
+  such as an account, or else `context.client.source`. HTTP requests and
+  several WebSocket connections of one visitor share it. An exception of
+  the key function refuses the call with 503. The section's `client` also
+  covers API files and discovery.
+- Add `application.setGuard((context, { unit, method }, args) => error)`,
+  one check of the application for every call of a client, after
+  admission and before the arguments are checked. A returned error is the
+  answer, nothing lets the call run.
+- Breaking: remove the settings that nothing read: `sid`, `regenerate`,
+  `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
+  `cache.js` and the section `scale.js`, which is now ignored. A config
+  that still sets the fields fails validation.
+- Restart a thread that exits with an error also when its restart failed,
+  after a pause of one second if it ran for less. A thread that fails to
+  start exits with code 1. Shutdown no longer restarts threads.
+- Run jobs of `application.invoke` and the scheduler under the rules of
+  calls: `handler(args, context)` gets `context.signal`, shutdown refuses
+  new jobs and gives running ones the `grace`, and synchronous functions
+  work. A failing `stop` hook no longer skips the other hooks.
+- Sign out every open connection of a session deleted from the built-in
+  provider.
+- Bus: send a body only for methods with `body`, so GET methods work.
+  Encode each path argument as one segment and refuse empty values, `.` and
+  `..`. A value with `/`, such as `Europe/Kyiv`, stays one segment. Send
+  query parameters with `0` and `false`.
+- Scheduler: run tasks for a weekday or a later date. A task without an
+  interval runs once and is removed, the current minute is due. Log a task
+  that is removed at start because its moment has passed.
+- Load the other files of a directory when one file of `api`, `lib`, `db`,
+  `bus` or `domain` fails to load. Removing a unit file or directory of
+  `api` removes its methods, and a removed method no longer takes the
+  internal function of another version. Run the `stop` hook of a removed
+  module.
+- Keep a working certificate while its files can not be used, such as a key
+  renewed before its certificate. Remove it when `key.pem` or `cert.pem` is
+  gone. Certificates and `resources` ignore `cache.maxFileSize`.
+- Static files: answer byte ranges of cached files, send `Content-Length`
+  and `Accept-Ranges` for files read from the disk, decode request paths
+  and answer 400 for a broken encoding. Remove the unused compression.
+- Open balance and redirect groups with the `Listener` of Metacom, so `tls`
+  and `domains` apply to them.
+- Redirect to the first port of the first group with `tls`, or to 443
+  without one, instead of the port of the plain group. Keep IPv6 hosts such
+  as `[::1]` in redirects.
+- Keep an exclusive pool worker until a job that outlived its timeout has
+  ended or the worker was replaced.
+- Scheduler: start stored tasks when all applications have started, so a
+  task due in the minute of the start runs, and stop the timers when
+  shutdown begins.
+- Emit `ready` on `application` of the application code when all threads
+  have started, as the declarations promised. A thread started again after
+  a failure gets it once it has started.
 - Add `application.register(unit, methods, { access, protect })` and return a
   cleanup function. Registered services and file methods share discovery,
   execution, cancellation and shutdown. Explicit system methods take priority

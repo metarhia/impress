@@ -22,6 +22,8 @@ const prepare = (services = undefined, request = 1000) => {
   application.server = null;
   application.protection = null;
   application.discovery = null;
+  application.keyOf = null;
+  application.guard = null;
   application.calls = new Calls();
   application.services.units.clear();
   application.services.queues.clear();

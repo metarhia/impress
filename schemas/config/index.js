@@ -5,7 +5,6 @@ const { Schema } = require('metaschema');
 module.exports = {
   cache: Schema.from(require('./cache.js')),
   log: Schema.from(require('./log.js')),
-  scale: Schema.from(require('./scale.js')),
   server: Schema.from(require('./server.js')),
   network: Schema.from(require('./network.js')),
   lifecycle: Schema.from(require('./lifecycle.js')),

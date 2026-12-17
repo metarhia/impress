@@ -59,11 +59,36 @@ Use API files for methods with declarative parameters and return values.
 Use [registered services](#services) to expose an existing library or a
 handler that closes over state created at startup.
 
+## Errors
+
+A method reports an expected failure by returning an error or a
+`DomainError`, or by throwing an error with a numeric code. The client
+gets its message and code. Any other exception thrown by a method, its
+`validate` or a registered service is answered with code 500 and the text
+`Internal Server Error`. Its message and stack go to the server log.
+
+```js
+({
+  access: 'public',
+  method: async ({ id }) => {
+    const account = await domain.accounts.find(id);
+    if (!account) return new Error('No such account', { code: 404 });
+    if (account.locked) throw new Error('Account is locked', { code: 403 });
+    return account.profile;
+  },
+});
+```
+
+Arguments that do not match `parameters` are answered with code 400 and
+the list of mismatches. A result that does not match `returns` is a fault
+of the server and is answered 500. A timeout keeps 408 and its message,
+and a call refused for missing protection keeps `EPROTECTION`.
+
 ## Configuration
 
 Put application settings in `application/config`. The required sections are
-`log.js`, `scale.js`, `network.js`, `lifecycle.js`, `scheduler.js`, `workers.js`
-and `sessions.js`. See [sample settings](test/config). MetaSchema checks
+`log.js`, `network.js`, `lifecycle.js`, `scheduler.js`, `workers.js` and
+`sessions.js`. See [sample settings](test/config). MetaSchema checks
 each section before workers start. Omit optional fields or set them to
 `undefined`. An explicit `null` or an unknown field fails validation with
 its full path, such as `services.units.chat.methods.send.timeout`. Impress
@@ -83,14 +108,40 @@ Each key names a group. Each `ports` entry creates one thread. Use
 listening on both ports. Metacom handles `http/1.1` and `h2`. Dependencies
 advertise other protocols through `metarhia.protocols` in their package
 manifests. A group can override the network defaults, balance another
-group or redirect to HTTPS. `timeouts.request` of the group limits the
-execution of its methods. A method that runs out of time is answered with 408.
+group or redirect to HTTPS. A redirect leads to the first port of the first
+group with `tls`, or to 443 without one. Balance and redirect groups listen
+like the others, so `tls` and `domains` apply to them too.
+`timeouts.request` of the group limits the execution of its methods. A
+method that runs out of time is answered with 408.
+
+Behind an HTTP proxy such as nginx, list its addresses in `trustedProxies`
+of the group, so that `context.client.source` is the visitor's address
+taken from `X-Forwarded-For` instead of the proxy's:
+
+```js
+({
+  api: {
+    host: '127.0.0.1',
+    ports: [8000],
+    protocols: ['http/1.1'],
+    trustedProxies: ['127.0.0.1', '10.0.0.0/8'],
+  },
+});
+```
+
+Entries are IPv4 or IPv6 addresses or subnets in CIDR notation, without
+ports. A wrong entry stops the start with its path, such as
+`server.api.trustedProxies[1]`. The list is empty by default and the
+header is then ignored. Metacom applies it to HTTP requests and WebSocket
+connections and reads the header only from a listed address. See
+"Behind an HTTP proxy" in Metacom for the rules.
 
 The built-in provider in `api.auth.provider` keeps sessions in memory. They
 expire when unused for `expire` milliseconds from `sessions.js`. Each call
 made in a session counts as its use. After that a `session` method returns
 403 on an open connection too, while public methods can start a new session.
-Zero keeps sessions until they are deleted.
+Zero keeps sessions until they are deleted. Deleting a session signs it out
+on every open connection that uses it.
 
 Set `owner: true` on one application group with a single thread if it should
 own a storage root. Guard storage startup with `application.worker.owner`.
@@ -100,7 +151,11 @@ The application must route requests to that thread and ensure that no other
 process opens the same directory.
 
 Optional `cache.js` controls the static file cache. `maxFileSize` limits the
-size of a single cached file. The static reader has no aggregate memory cap.
+size of a single cached file. Larger files in `static` are read from the disk
+for each request. Files in `resources` are always loaded whole, since
+application code reads them from memory. The static reader has no aggregate
+memory cap. Static files answer byte ranges whether cached or not. Request
+paths are decoded once, and a broken encoding is answered with 400.
 
 ## Services
 
@@ -141,7 +196,7 @@ See [protection of connections](#protection-of-connections).
 ### Limits and shutdown
 
 Optional `application/config/services.js` sets limits for registered
-services. Durations are in milliseconds.
+services. Its `client` limits API files too. Durations are in milliseconds.
 
 ```js
 ({
@@ -164,10 +219,43 @@ services. Durations are in milliseconds.
 });
 ```
 
-1. Each configured `client` limit counts queued and running calls from one
-   Metacom client. All three scopes apply together. Exceeding any limit
-   returns 429 before admission. A WebSocket connection shares a client
-   across calls. HTTP creates a client per request.
+1. Each configured `client` limit counts queued and running calls of one
+   visitor. All three scopes apply together. Exceeding any limit returns
+   429 before admission. The section's `client` also covers API files and
+   discovery. A visitor is the address `context.client.source`, see
+   `trustedProxies` behind an HTTP proxy, unless the application names
+   another key, such as the account of a signed-in person:
+
+   ```js
+   application.setLimitKey((context) => accounts.get(context.client));
+   ```
+
+   The function runs before admission for every call that a limit covers.
+   Return a string, or `undefined` or `''` to count the call by its address.
+   Keys and addresses share one space, so prefix account IDs if they can
+   look like an address. An exception in the function refuses the call
+   with 503 and the status text, and its stack goes to the server log.
+
+   An application can also decide whether a call may run at all, such as
+   by the state of the account, in one place for every method:
+
+   ```js
+   application.setGuard(async (context, { unit }) => {
+     if (unit === 'auth') return null;
+     const blocked = await isBlocked(context);
+     return blocked ? new Error('Account is blocked', { code: 403 }) : null;
+   });
+   ```
+
+   The guard runs for every call of a client: API files, plugins,
+   registered services and the built-in `system/introspect`. It runs after
+   admission and within the timeout, before the arguments are checked and
+   before `validate`. `unit` has no version. Returning nothing lets the call
+   run. A returned error is the answer with its text and code. A thrown one
+   is answered like a thrown error of a method. Calls between threads, from
+   `application.invoke` or the scheduler, do not pass it. Only one guard can
+   be set.
+
 2. Acquire the method queue, then the unit queue, then the application
    queue. A busy method leaves shared capacity available to other methods.
    A unit queue replaces the section's default unit queue. A method queue
@@ -295,7 +383,9 @@ itself. The selection also covers the names of events, listed by unit or
 ```js
 async ({ text }, context) => {
   const { peer } = context.protection.endpoint;
-  if (!context.sealed || !peer) throw new Error('Sealed calls by key only');
+  if (!context.sealed || !peer) {
+    throw new Error('Sealed calls by key only', { code: 403 });
+  }
   return chat.post(peer.fingerprint, text);
 };
 ```
@@ -338,6 +428,18 @@ async ({ challenge }, context) => {
   prefix is reserved for Metacom and is refused.
 - Treat the bytes as secret if you use them as a key.
 
+## Scheduled tasks
+
+`application.scheduler.add({ name, every, args, run })` stores a task in
+`application/tasks` and calls the function named by `run` on a pool worker.
+`every` follows `parseEvery` of Metautil and counts in UTC. A task with an
+interval, such as `'30d'`, repeats. A task without one, such as `'10:30'`,
+`'Thu 10:30'` or `'17th 10:00'`, runs once, at the next moment that
+matches, and is then removed. The current minute counts as due. A task
+whose moment has passed is refused, and one that passed while the server
+was down is removed at start with a log entry. Stored tasks start when all
+applications have started, and shutdown stops their timers.
+
 ## Threads
 
 Every thread talks to the main thread over its own metacom link: a
@@ -345,7 +447,22 @@ Every thread talks to the main thread over its own metacom link: a
 thread serves `thread` (start and test exit), `planner` (scheduler tasks),
 and `pool` (`application.invoke`, routed to a pool worker and released when
 the call settles); threads serve `thread/stop` and, with application code,
-`pool/run`. A `thread/ready` event tells threads that all of them started.
+`pool/run` and `pool/idle`. A job that ignores its signal outlives its
+reply, so an exclusive worker takes the next job only when `pool/idle`
+tells it has ended, or after the worker has been replaced. A `thread/ready` event tells threads that all of them started,
+and application code gets it as the `ready` event of `application`. A
+thread started again after a failure gets it once it has started.
+
+A job of `application.invoke` or of the scheduler is called as
+`handler(args, context)`. `context.signal` aborts with `ETIMEOUT` after
+`workers.timeout` and with code 503 when shutdown has given it the `grace`
+of `services.js`. Shutdown refuses new jobs and waits for running ones like
+for method calls. One failing `stop` hook of a module does not skip the
+others, so storage closes after a failed `domain` hook.
+
+A thread that exits with an error is started again, after a pause of one
+second if it ran for less than that. A thread that fails to start exits
+with code 1. During the first start that ends the server with code 1.
 
 ## TODO list
 

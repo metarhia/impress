@@ -32,7 +32,7 @@ test('config files - valid sections pass', async () => {
 
 test('cache size must be a size string with a known unit', async () => {
   const config = await loadConfig();
-  const cache = { maxFileSize: '10 mb', size: '50 mb' };
+  const cache = { maxFileSize: '10 mb' };
   assert.deepStrictEqual(collectConfigErrors({ ...config, cache }), []);
   for (const maxFileSize of [null, 10, 'invalid', '10 xb']) {
     const errors = collectConfigErrors({ ...config, cache: { maxFileSize } });
@@ -512,4 +512,55 @@ test('config/server.js - planned threads carry owner', () => {
   const threads = planThreads(server, NETWORK_PLAN);
   const owners = threads.map((thread) => thread.owner);
   assert.deepStrictEqual(owners, [true, false, false]);
+});
+
+test('config/server.js - trustedProxies holds addresses, subnets', async () => {
+  const config = await loadConfig();
+  const withProxies = (trustedProxies) => {
+    const api = { ...config.server.api, trustedProxies };
+    return collectConfigErrors({ ...config, server: { api } });
+  };
+  const valid = ['127.0.0.1', '10.0.0.0/8', '::1', 'fd00::/8', '::/0'];
+  assert.deepStrictEqual(withProxies(valid), []);
+  assert.deepStrictEqual(withProxies([]), []);
+  const invalid = [
+    '127.0.0.1:80',
+    '10.0.0.0/33',
+    '::/129',
+    '10.0.0.0/8/8',
+    '10.0.0.0/',
+    '10.0.0.0/+8',
+    'fe80::1%eth0',
+    'proxy.example',
+    '',
+  ];
+  for (let i = 0; i < invalid.length; i++) {
+    const errors = withProxies(['127.0.0.1', invalid[i]]);
+    assert.strictEqual(errors.length, 1, invalid[i]);
+    const field = 'server.api.trustedProxies[1]';
+    assert.ok(errors[0].includes(field), errors[0]);
+    assert.ok(errors[0].includes('application/config/server.js'));
+  }
+  assert.strictEqual(withProxies('127.0.0.1').length, 1);
+  assert.strictEqual(withProxies(null).length, 1);
+});
+
+test('config files - removed settings fail, scale.js is ignored', async () => {
+  const config = await loadConfig();
+  const removed = { sid: 'token', regenerate: 1, persistent: true, limits: {} };
+  const sessions = { ...config.sessions, ...removed };
+  const errors = collectConfigErrors({ ...config, sessions });
+  for (const field of Object.keys(removed)) {
+    const path = `sessions.${field}`;
+    assert.ok(
+      errors.some((error) => error.includes(path)),
+      path,
+    );
+  }
+  const cache = { maxFileSize: '1 mb', size: '50 mb', avoid: [] };
+  const cached = collectConfigErrors({ ...config, cache }).join(' ');
+  assert.match(cached, /cache\.size/);
+  assert.match(cached, /cache\.avoid/);
+  const scale = { cloud: 'PrivateCloud', server: '1' };
+  assert.deepStrictEqual(collectConfigErrors({ ...config, scale }), []);
 });

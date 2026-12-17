@@ -12,12 +12,14 @@ const {
   aborted,
 } = require('./helpers/services.js');
 
-const createClient = () => ({ name: 'client' });
+// Without a key function the limits count the calls of an address
+let addresses = 0;
+const createClient = () => ({ source: `192.0.2.${++addresses}` });
 
 const countOf = (scope, client) => {
   const limit = application.services.clients.get(scope);
   if (!limit) return 0;
-  return limit.counts.get(client) ?? 0;
+  return limit.counts.get(client.source) ?? 0;
 };
 
 // Handlers that wait until the test lets them go
@@ -205,7 +207,7 @@ test('timeout holds both limits until the handler settles', async () => {
   application.register('svc', { run: async () => 42 });
   await assert.rejects(callMethod('svc', 'run', { client }), { code: 429 });
   await assert.rejects(
-    callMethod('svc', 'run', { client: {} }),
+    callMethod('svc', 'run', { client: createClient() }),
     /queue is full/,
   );
   assert.strictEqual(gate.started, 1);
@@ -222,7 +224,7 @@ test('cancelling a queued call immediately restores capacity', async () => {
   prepare({ client: 1, units: { svc: unit } });
   const gate = createGate();
   application.register('svc', { run: gate.handler, other: async () => 42 });
-  const holder = callMethod('svc', 'run', { client: {} });
+  const holder = callMethod('svc', 'run', { client: createClient() });
   await waitFor(() => gate.started === 1);
   const client = createClient();
   const controller = new AbortController();
@@ -232,7 +234,10 @@ test('cancelling a queued call immediately restores capacity', async () => {
   });
   assert.strictEqual(application.semaphore.counter, queue.concurrency - 1);
   assert.strictEqual(application.calls.pending.size, 1);
-  assert.strictEqual(await callMethod('svc', 'other', { client: {} }), 42);
+  assert.strictEqual(
+    await callMethod('svc', 'other', { client: createClient() }),
+    42,
+  );
   controller.abort();
   await assert.rejects(queued, { name: 'AbortError' });
   assert.strictEqual(application.calls.pending.size, 0);
@@ -326,7 +331,7 @@ test('clients - counters return to zero after many calls', async () => {
   for (const client of clients) {
     for (const scope of ['', 'svc']) {
       const limit = application.services.clients.get(scope);
-      assert.strictEqual(limit.counts.has(client), false);
+      assert.strictEqual(limit.counts.has(client.source), false);
     }
   }
 });

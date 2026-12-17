@@ -22,22 +22,22 @@ const application = createHost({ console: quiet });
 test('lib/cert - should load certificates correctly', async () => {
   if (WIN) return;
 
-  let cert = new Cert('cert', application, { ext: ['pem'] });
+  let cert = new Cert('cert', application);
   await cert.load();
-  assert.strictEqual(cert.files.size, 3);
+  assert.deepStrictEqual([...cert.loaded.keys()], ['default']);
   assert.strictEqual(cert.domains.size, 7);
 
   const selfPem = path.join(certPath, 'self.pem');
   const keyPem = path.join(certPath, 'key.pem');
   fs.copyFileSync(selfPem, keyPem);
-  cert = new Cert('cert', application, { ext: ['pem'] });
+  cert = new Cert('cert', application);
   await cert.load();
-  assert.strictEqual(cert.files.size, 3);
+  assert.strictEqual(cert.loaded.size, 0);
   assert.strictEqual(cert.domains.size, 0);
 });
 
 test('lib/cert - exact name wins over a wildcard', () => {
-  const cert = new Cert('cert', application, { ext: ['pem'] });
+  const cert = new Cert('cert', application);
   const exact = { creds: { name: 'exact' } };
   const wild = { creds: { name: 'wild' } };
   const rooted = { creds: { name: 'rooted' } };
@@ -68,36 +68,96 @@ test('lib/cert - stops serving replaced and removed names', async () => {
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impress-cert-'));
   const folder = (name) => path.join(dir, 'cert', name);
-  const files = (name) => [
-    path.join(folder(name), 'cert.pem'),
-    path.join(folder(name), 'key.pem'),
-  ];
-  const changes = (name, event) => files(name).map((file) => [file, event]);
+  const file = (name) => path.join(folder(name), 'cert.pem');
   try {
     writeCert(folder('a'), ['a.test', 'shared.test']);
     writeCert(folder('b'), ['b.test', 'shared.test']);
     writeCert(folder('c'), ['c.test']);
     const host = createHost({ path: dir, console: { ...quiet, log() {} } });
-    const cert = new Cert('cert', host, { ext: ['pem'] });
+    const cert = new Cert('cert', host);
     await cert.load();
     const first = cert.contextFor('a.test');
     const second = cert.contextFor('b.test');
     assert.strictEqual(cert.contextFor('shared.test'), second);
 
     writeCert(folder('a'), ['new.test', 'shared.test']);
-    await cert.before(changes('a', 'change'));
+    await cert.change(file('a'));
     assert.strictEqual(cert.contextFor('a.test'), null);
     assert.notStrictEqual(cert.contextFor('new.test'), null);
     assert.notStrictEqual(cert.contextFor('new.test'), first);
     assert.strictEqual(cert.contextFor('shared.test'), second);
 
-    await cert.before(changes('b', 'delete'));
+    fs.rmSync(file('b'));
+    await cert.delete(file('b'));
     assert.strictEqual(cert.contextFor('b.test'), null);
     const renewed = cert.contextFor('new.test');
     assert.strictEqual(cert.contextFor('shared.test'), renewed);
 
-    await cert.before([[folder('c'), 'delete']]);
+    fs.rmSync(folder('c'), { recursive: true });
+    await cert.delete(folder('c'));
     assert.strictEqual(cert.contextFor('c.test'), null);
+    assert.deepStrictEqual([...cert.loaded.keys()], ['a']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('lib/cert - unusable files keep the old certificate', async () => {
+  if (WIN) return;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impress-cert-'));
+  const folder = path.join(dir, 'cert', 'a');
+  const keyFile = path.join(folder, 'key.pem');
+  const certFile = path.join(folder, 'cert.pem');
+  const errors = [];
+  const error = (text) => errors.push(text);
+  try {
+    writeCert(folder, ['a.test']);
+    const host = createHost({ path: dir, console: { ...quiet, error } });
+    const cert = new Cert('cert', host);
+    await cert.load();
+    const first = cert.contextFor('a.test');
+    assert.notStrictEqual(first, null);
+
+    // A key renewed before its certificate does not match it
+    const options = { cwd: folder, stdio: 'ignore' };
+    cp.execSync('openssl genrsa -out key.pem 2048', options);
+    await cert.change(keyFile);
+    assert.strictEqual(cert.contextFor('a.test'), first);
+    assert.strictEqual(errors.length, 1);
+
+    writeCert(folder, ['a.test']);
+    await cert.change(certFile);
+    const renewed = cert.contextFor('a.test');
+    assert.notStrictEqual(renewed, null);
+    assert.notStrictEqual(renewed, first);
+
+    fs.writeFileSync(certFile, 'damaged');
+    await cert.change(certFile);
+    assert.strictEqual(cert.contextFor('a.test'), renewed);
+    assert.strictEqual(errors.length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('lib/cert - a folder added later is loaded alone', async () => {
+  if (WIN) return;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impress-cert-'));
+  const folder = (name) => path.join(dir, 'cert', name);
+  try {
+    const host = createHost({ path: dir, console: { ...quiet, log() {} } });
+    const cert = new Cert('cert', host);
+    await cert.load();
+    assert.strictEqual(cert.domains.size, 0);
+    writeCert(folder('a'), ['a.test']);
+    await cert.load(folder('a'));
+    assert.notStrictEqual(cert.contextFor('a.test'), null);
+    writeCert(folder('b'), ['b.test']);
+    await cert.change(path.join(folder('b'), 'key.pem'));
+    assert.notStrictEqual(cert.contextFor('b.test'), null);
+    assert.notStrictEqual(cert.contextFor('a.test'), null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

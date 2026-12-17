@@ -29,7 +29,6 @@ import * as _dgram from 'node:dgram';
 
 import {
   LogConfig,
-  ScaleConfig,
   ServerConfig,
   NetworkConfig,
   LifecycleConfig,
@@ -56,7 +55,6 @@ declare global {
 
   namespace config {
     const log: LogConfig;
-    const scale: ScaleConfig;
     const server: ServerConfig | undefined;
     const network: NetworkConfig;
     const lifecycle: LifecycleConfig;

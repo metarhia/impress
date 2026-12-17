@@ -1,7 +1,33 @@
 'use strict';
 
+const net = require('node:net');
+
 const { Schema } = require('metaschema');
 const { flag, queue, timeouts } = require('../fields.js');
+
+const BITS = new Map([
+  [4, 32],
+  [6, 128],
+]);
+const PREFIX = /^\d{1,3}$/;
+
+// The rules of Metacom: an address or a subnet in CIDR notation,
+// no port and no zone
+const isSubnet = (value) => {
+  const parts = value.split('/');
+  const address = parts[0];
+  const bits = BITS.get(net.isIP(address));
+  const isAddress = bits !== undefined && !address.includes('%');
+  if (!isAddress || parts.length > 2) return false;
+  if (parts.length === 1) return true;
+  const digits = parts[1];
+  return PREFIX.test(digits) && Number(digits) <= bits;
+};
+
+const proxy = {
+  type: 'string',
+  validate: (value) => isSubnet(value) || 'expected an address or a subnet',
+};
 
 const port = { type: 'integer', min: 0, max: 65535 };
 const single = Schema.from(port);
@@ -34,6 +60,7 @@ const group = {
     schema: { 'origin?': { type: 'string', nullable: false } },
     nullable: false,
   },
+  'trustedProxies?': { array: proxy, nullable: false },
 };
 
 module.exports = { type: 'object', key: 'string', value: group };

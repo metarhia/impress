@@ -14,6 +14,7 @@ const createApplication = (timeouts = {}) => ({
   finalization: false,
   calls: new Calls(),
   semaphore: new Queue({ concurrency: 10, size: 0, timeout: 0 }),
+  services: { clientLimit: () => null },
   timeouts,
 });
 

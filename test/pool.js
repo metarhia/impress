@@ -15,9 +15,9 @@ const createApp = (names) => {
   const calls = [];
   const app = { config: CONFIG, pool, links, calls };
   app.start = (worker) => {
-    const call = () => {
+    const call = (unit, method) => {
       const settled = Promise.withResolvers();
-      calls.push({ worker, ...settled });
+      calls.push({ worker, method, ...settled });
       return settled.promise;
     };
     links.set(worker, { call });
@@ -31,7 +31,10 @@ const createApp = (names) => {
     }
   };
   app.nextCall = async (count) => {
-    while (calls.length < count) await new Promise(setImmediate);
+    for (let i = 0; i < 1000 && calls.length < count; i++) {
+      await new Promise(setImmediate);
+    }
+    assert.ok(calls.length >= count, `No call ${count}`);
     return calls[count - 1];
   };
   for (const name of names) {
@@ -95,6 +98,41 @@ for (const request of [shared, exclusive]) {
     await Promise.all(both);
   });
 }
+
+test('lib/pool - a job that outlives its reply keeps the worker', async () => {
+  const app = createApp(['a']);
+  const timedOut = runOnPool(app, exclusive);
+  const job = await app.nextCall(1);
+  job.reject(new Error('Timeout of 100ms reached'));
+  await assert.rejects(timedOut, { message: 'Timeout of 100ms reached' });
+  assert.strictEqual(app.pool.isFree('a'), false);
+  const next = runOnPool(app, exclusive);
+  const idle = await app.nextCall(2);
+  assert.strictEqual(idle.method, 'idle');
+  await new Promise(setImmediate);
+  assert.strictEqual(app.calls.length, 2);
+  idle.resolve();
+  const call = await app.nextCall(3);
+  assert.strictEqual(call.method, 'run');
+  call.resolve('done');
+  assert.strictEqual(await next, 'done');
+  assert.strictEqual(app.pool.isFree('a'), true);
+});
+
+test('lib/pool - an old job does not free the replacement', async () => {
+  const app = createApp(['a']);
+  const timedOut = runOnPool(app, exclusive);
+  const job = await app.nextCall(1);
+  job.reject(new Error('Timeout of 100ms reached'));
+  await assert.rejects(timedOut);
+  const idle = await app.nextCall(2);
+  app.crash('a');
+  await assert.rejects(idle.promise, CLOSED);
+  app.start('b');
+  app.pool.release('b');
+  assert.strictEqual(app.pool.available, 1);
+  assert.strictEqual(app.pool.isFree('b'), true);
+});
 
 test('lib/pool - a waiting call gets the replacement', async () => {
   const app = createApp(['a']);

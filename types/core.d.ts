@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { ProtectionPolicy, ServerHandler } from 'metacom';
-import type { Access } from './procedure';
+import type { Context, ProtectionPolicy, ServerHandler } from 'metacom';
+import type { Access, CallTarget } from './procedure';
 
 export type { Context, Client } from 'metacom';
 export * from './procedure';
@@ -13,10 +14,11 @@ export interface Task {
   run: string;
 }
 
+// A task without an interval, such as 'Thu 10:30', runs once
 export interface Scheduler {
   add(task: Task): Promise<string>;
-  remove(id: string): void;
-  stop(name: string): void;
+  remove(id: string): Promise<void>;
+  stop(name?: string): Promise<void>;
 }
 
 export interface InvokeTarget {
@@ -38,10 +40,9 @@ export interface Static {
   name: string;
   path: string;
   files: Map<string, StaticFile>;
-  get(name: string): unknown;
-  compress(filePath: string): Promise<Buffer>;
+  get(name: string): StaticFile | undefined;
   find(path: string, code?: number): StaticFindResult;
-  serve(url: string, transport: object): Promise<void>;
+  serve(url: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
   load(targetPath?: string): Promise<void>;
   delete(filePath: string): void;
   change(filePath: string): Promise<void>;
@@ -66,6 +67,18 @@ export interface ServiceOptions {
   protect?: boolean;
 }
 
+// Key of the client limits for a call, such as the account of a signed-in
+// person. Undefined or an empty string count the call by its address
+export type LimitKey = (context: Context) => string | undefined;
+
+// Decides whether a call of a client may run: nothing lets it run, an error
+// is its answer. Runs after admission, before the arguments are checked
+export type Guard = (
+  context: Context,
+  target: CallTarget,
+  args: unknown,
+) => Error | null | undefined | Promise<Error | null | undefined>;
+
 export type ProtectionKeys = Pick<ProtectionPolicy, 'trusted' | 'verify'> & {
   identity?: NonNullable<ProtectionPolicy['identity']>;
 };
@@ -87,6 +100,9 @@ export interface Application extends EventEmitter {
   ): () => void;
   // Only in a start hook, before the application server exists
   setProtection(keys: ProtectionKeys): void;
+  setLimitKey(keyOf: LimitKey): void;
+  // One guard per application, a second call throws
+  setGuard(guard: Guard): void;
   on(event: 'loading', listener: Listener): this;
   once(event: 'loading', listener: Listener): this;
   on(event: 'loaded', listener: Listener): this;

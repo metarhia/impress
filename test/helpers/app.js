@@ -13,7 +13,7 @@ const { toSection } = require('./section.js');
 
 const IMPRESS = path.join(__dirname, '..', '..', 'impress.js');
 const CONFIG = path.join(__dirname, '..', 'config');
-const SHARED = ['scale', 'network', 'lifecycle', 'scheduler', 'sessions'];
+const SHARED = ['network', 'lifecycle', 'scheduler', 'sessions'];
 const WIN = process.platform === 'win32';
 const ESC = String.fromCharCode(27);
 const ANSI = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');

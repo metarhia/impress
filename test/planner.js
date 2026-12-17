@@ -32,7 +32,8 @@ for (const size of [0, 1]) {
     const config = { concurrency: 1, size, timeout: 10 };
     const planner = await new Planner(await makeDir(), config, OPTIONS);
     const hold = Promise.withResolvers();
-    const task = (id, name = 'sync') => ({ id, name, runCount: 0 });
+    const every = { ms: 1000 };
+    const task = (id, name = 'sync') => ({ id, name, every, runCount: 0 });
     const first = task(1);
     const second = task(2);
     const third = task(3);
@@ -178,6 +179,7 @@ test(LONG, async (t) => {
   planner.invoke = async () => {
     runs++;
   };
+  planner.open();
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const schedule = t.mock.method(global, 'setTimeout');
   const task = { app: 'app', name: 'month', every: '30d', args: {} };
@@ -192,4 +194,139 @@ test(LONG, async (t) => {
     assert.ok(args[1] <= MAX_TIMER_MS, `${args[1]}`);
   }
   await planner.stop();
+});
+
+const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+// Thursday, 17 December 2026: nextEvent counts days in UTC
+const THURSDAY = Date.UTC(2026, 11, 17);
+
+// File operations finish outside of the mocked timers
+const settle = async (check) => {
+  for (let i = 0; i < 1000; i++) {
+    if (await check()) return true;
+    await new Promise(setImmediate);
+  }
+  return false;
+};
+
+const mockPlanner = async (t, now, dir = makeDir(), open = true) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+  const errors = [];
+  const error = (message) => errors.push(`${message}`);
+  const options = { ...OPTIONS, console: { ...quiet, error } };
+  const planner = await new Planner(await dir, CONFIG, options);
+  const runs = [];
+  planner.invoke = async () => {
+    runs.push(Date.now());
+  };
+  if (open) planner.open();
+  return { planner, runs, errors };
+};
+
+const isEmpty = async (dir) => (await fsp.readdir(dir)).length === 0;
+
+const once = (every) => ({ app: 'app', name: 'once', every, args: {} });
+
+test('lib/planner - a time of day runs once and is removed', async (t) => {
+  const dir = await makeDir();
+  const { planner, runs } = await mockPlanner(t, THURSDAY + 9 * HOUR, dir);
+  const id = await planner.add({ ...once('10:30'), run: 'lib.once' });
+  assert.deepStrictEqual(await fsp.readdir(dir), [`${id}.json`]);
+  t.mock.timers.tick(90 * MINUTE - 1);
+  assert.strictEqual(runs.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepStrictEqual(runs, [THURSDAY + 10.5 * HOUR]);
+  assert.strictEqual(await settle(() => isEmpty(dir)), true);
+  assert.strictEqual(planner.tasks.size, 0);
+  t.mock.timers.tick(48 * HOUR);
+  assert.strictEqual(runs.length, 1);
+});
+
+test('lib/planner - a task due this minute runs at once', async (t) => {
+  const dir = await makeDir();
+  const now = THURSDAY + 10.5 * HOUR + 20000;
+  const { planner, runs } = await mockPlanner(t, now, dir);
+  await planner.add({ ...once('10:30'), run: 'lib.once' });
+  assert.deepStrictEqual(runs, [now]);
+  assert.strictEqual(await settle(() => isEmpty(dir)), true);
+  assert.strictEqual(planner.tasks.size, 0);
+});
+
+test('lib/planner - a task of another day waits for its day', async (t) => {
+  const dir = await makeDir();
+  const { planner, runs } = await mockPlanner(t, THURSDAY + 9 * HOUR, dir);
+  await planner.add({ ...once('Fri 10:30'), run: 'lib.once' });
+  t.mock.timers.tick(15 * HOUR);
+  assert.strictEqual(runs.length, 0);
+  t.mock.timers.tick(10.5 * HOUR - 1);
+  assert.strictEqual(runs.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepStrictEqual(runs, [THURSDAY + 34.5 * HOUR]);
+  assert.strictEqual(await settle(() => isEmpty(dir)), true);
+});
+
+test('lib/planner - a restored task in the past is removed', async (t) => {
+  const dir = await makeDir();
+  const id = '2026-12-17-id-0';
+  const task = { ...once('10:30'), id, run: 'lib.once' };
+  await fsp.writeFile(path.join(dir, `${id}.json`), JSON.stringify(task));
+  const now = THURSDAY + 11 * HOUR;
+  const { planner, runs, errors } = await mockPlanner(t, now, dir);
+  assert.strictEqual(planner.tasks.has(id), false);
+  assert.strictEqual(await settle(() => isEmpty(dir)), true);
+  assert.strictEqual(runs.length, 0);
+  assert.strictEqual(errors.length, 1);
+  assert.match(errors[0], /The time has passed/);
+});
+
+test('lib/planner - an interval repeats and keeps its file', async (t) => {
+  const dir = await makeDir();
+  const { planner, runs } = await mockPlanner(t, THURSDAY, dir);
+  const id = await planner.add({ ...once('1h'), run: 'lib.every' });
+  for (let i = 1; i <= 3; i++) {
+    t.mock.timers.tick(HOUR);
+    await settle(() => runs.length === i);
+  }
+  const hours = runs.map((time) => (time - THURSDAY) / HOUR);
+  assert.deepStrictEqual(hours, [1, 2, 3]);
+  assert.deepStrictEqual(await fsp.readdir(dir), [`${id}.json`]);
+  await planner.stop();
+});
+
+test('lib/planner - a stored task waits for the planner to open', async (t) => {
+  const dir = await makeDir();
+  const id = '2026-12-17-id-0';
+  const task = { ...once('10:30'), id, run: 'lib.once' };
+  await fsp.writeFile(path.join(dir, `${id}.json`), JSON.stringify(task));
+  const now = THURSDAY + 10.5 * HOUR + 20000;
+  const { planner, runs, errors } = await mockPlanner(t, now, dir, false);
+  assert.strictEqual(runs.length, 0);
+  planner.open();
+  assert.deepStrictEqual(runs, [now]);
+  assert.strictEqual(await settle(() => isEmpty(dir)), true);
+  assert.deepStrictEqual(errors, []);
+});
+
+test('lib/planner - close stops the timers and keeps the files', async (t) => {
+  const dir = await makeDir();
+  const { planner, runs } = await mockPlanner(t, THURSDAY, dir);
+  const hold = Promise.withResolvers();
+  planner.invoke = async () => {
+    runs.push(Date.now());
+    await hold.promise;
+  };
+  const every = await planner.add({ ...once('1h'), run: 'lib.every' });
+  const later = await planner.add({ ...once('10:30'), run: 'lib.once' });
+  t.mock.timers.tick(HOUR);
+  assert.strictEqual(runs.length, 1);
+  planner.close();
+  const added = await planner.add({ ...once('2h'), run: 'lib.added' });
+  hold.resolve();
+  await settle(() => !planner.tasks.get(every).executing);
+  t.mock.timers.tick(48 * HOUR);
+  assert.strictEqual(runs.length, 1);
+  const files = (await fsp.readdir(dir)).toSorted();
+  const ids = [every, later, added].map((id) => `${id}.json`).toSorted();
+  assert.deepStrictEqual(files, ids);
 });

@@ -11,14 +11,10 @@ const { call, sleep, withApp, withClient } = harness;
 const EXPIRE_MS = 1000;
 
 const SESSIONS = {
-  sid: 'token',
   characters: 'ABCDEF0123456789',
   length: 64,
   secret: 'secret',
-  regenerate: 3600000,
   expire: EXPIRE_MS,
-  persistent: true,
-  limits: { ip: 20, user: 5 },
 };
 
 const FILES = {
@@ -38,6 +34,10 @@ const FILES = {
       if (!session) return false;
       return context.client.initializeSession(token, session.data);
     },
+  });`,
+  'api/auth/drop.js': `({
+    access: 'public',
+    method: async ({ token }) => api.auth.provider.deleteSession(token),
   });`,
   'api/auth/whoami.js': `({
     access: 'public',
@@ -108,4 +108,24 @@ test('sessions app - a group deadline limits API methods', async () => {
     assert.strictEqual(service.status, 408, service.text);
   };
   await withApp(check, network, groups, FILES);
+});
+
+test('sessions app - a deleted session signs out all connections', async () => {
+  const config = { 'sessions.js': toSection({ ...SESSIONS, expire: 0 }) };
+  const check = async (port) => {
+    await withClient(connect(port), async (first) => {
+      const token = await first.api.auth.signin();
+      await withClient(connect(port), async (second) => {
+        assert.strictEqual(await second.api.auth.restore({ token }), true);
+        assert.strictEqual(await second.api.work.user(), 'alice');
+        assert.strictEqual(await first.api.work.user(), 'alice');
+        await call(port, 'auth/drop', { token });
+        await assert.rejects(first.api.work.user(), { code: 403 });
+        await assert.rejects(second.api.work.user(), { code: 403 });
+        assert.strictEqual(await first.api.auth.whoami(), '');
+        assert.strictEqual(await second.api.auth.whoami(), '');
+      });
+    });
+  };
+  await withApp(check, config, null, FILES);
 });
