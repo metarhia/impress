@@ -159,6 +159,15 @@
   start no longer ends the process before all threads have stopped.
 - Log only the reason when the configuration of an application can not be
   read. A `TypeError` of the start followed it in the log.
+- Write the last lines of the main thread and of the threads before the
+  exit also when the reader of stdout or stderr is slow, as long as the
+  `lifecycle.stop` of the shutdown allows. Lines past the buffer of a pipe
+  were lost before.
+- Application tests: report every failed test and subtest with the names
+  of its parents, the message, the stack and the cause, also a thrown value
+  that is not an error. A test that replaces methods of `console` hides no
+  report, summary or time-out. A result counts once the reporter has it,
+  so a failure reported late no longer ends the run with code 0.
 - Answer an exception thrown by a method, its `validate` or a registered
   service with 500 and the status text unless it has a numeric code. The
   message and stack stay in the server log. Returned errors, timeouts and
