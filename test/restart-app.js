@@ -193,6 +193,41 @@ const JOBS = {
 
 const POOL = { ...app.WORKERS, pool: 1 };
 
+const START = 'restart app - the start timeout covers all applications';
+test(START, async () => {
+  const lifecycle = { start: 5000, stop: 1000, watch: 100, test: 10000 };
+  const dir = await app.writeApp({
+    '.applications': '.\nother\n',
+    'config/workers.js': toSection(POOL),
+    'config/lifecycle.js': toSection(lifecycle),
+    'lib/boot/start.js': `async () => {
+      application.once('ready', () => {
+        const file = node.path.join(process.cwd(), 'ready.txt');
+        const first = !node.fs.existsSync(file);
+        node.fs.appendFileSync(file, 'ready\\n');
+        if (first) process.exit(3);
+      });
+    };`,
+    'other/lib/boot/start.js': 'async () => new Promise(() => {});',
+  });
+  try {
+    const config = path.join(dir, 'config');
+    await fsp.cp(config, path.join(dir, 'other', 'config'), {
+      recursive: true,
+    });
+    const running = app.spawnApp(dir);
+    const code = await app.exited(running, 8000);
+    const output = app.plain(running.state.output);
+    assert.deepStrictEqual(await readLines(dir, 'ready.txt'), [
+      'ready',
+      'ready',
+    ]);
+    assert.strictEqual(code, 1, output);
+  } finally {
+    await app.removeApp(dir);
+  }
+});
+
 test('restart app - a synchronous job runs on the pool', async () => {
   await withApp(
     JOBS,

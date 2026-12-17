@@ -8,6 +8,7 @@ const fsp = require('node:fs').promises;
 
 const { quiet } = require('./helpers/host.js');
 const { Planner } = require('../lib/planner.js');
+const { Queue } = require('../lib/queue.js');
 
 const CONFIG = { concurrency: 5, size: 20, timeout: 1000 };
 const OPTIONS = { applications: new Map(), console: quiet };
@@ -227,6 +228,148 @@ const mockPlanner = async (t, now, dir = makeDir(), open = true) => {
 const isEmpty = async (dir) => (await fsp.readdir(dir)).length === 0;
 
 const once = (every) => ({ app: 'app', name: 'once', every, args: {} });
+
+test('lib/planner - a broken file keeps its id, others load', async (t) => {
+  const dir = await makeDir();
+  const id = '2026-12-17-id-1';
+  const data = JSON.stringify({ ...once('1h'), id, run: 'lib.job' });
+  const first = '2026-12-17-id-0.json';
+  const last = '2026-12-17-id-2.json';
+  await fsp.writeFile(path.join(dir, first), '{');
+  const file = path.join(dir, `${id}.json`);
+  await fsp.writeFile(file, data);
+  await fsp.writeFile(path.join(dir, last), '{');
+  const { planner, errors } = await mockPlanner(t, THURSDAY, dir);
+  assert.ok(planner.tasks.has(id));
+  for (const name of [first, last]) {
+    assert.ok(errors.some((message) => message.includes(name)));
+    assert.strictEqual(await fsp.readFile(path.join(dir, name), 'utf8'), '{');
+  }
+  const next = await planner.add({ ...once('1h'), run: 'lib.next' });
+  assert.strictEqual(next, '2026-12-17-id-3');
+  assert.strictEqual(await fsp.readFile(file, 'utf8'), data);
+});
+
+test('lib/planner - add never overwrites an existing file', async (t) => {
+  const dir = await makeDir();
+  const { planner, errors } = await mockPlanner(t, THURSDAY, dir);
+  const file = path.join(dir, '2026-12-17-id-0.json');
+  await fsp.writeFile(file, 'occupied');
+  const id = await planner.add({ ...once('1h'), run: 'lib.job' });
+  assert.strictEqual(await fsp.readFile(file, 'utf8'), 'occupied');
+  assert.strictEqual(id, '');
+  assert.match(errors[0], /EEXIST/);
+  assert.strictEqual(planner.tasks.size, 0);
+});
+
+test('lib/planner - a failed write registers nothing', async (t) => {
+  const dir = await makeDir();
+  const { planner, errors, runs } = await mockPlanner(t, THURSDAY, dir);
+  await fsp.rmdir(dir);
+  const id = await planner.add({ ...once('00:00'), run: 'lib.job' });
+  assert.strictEqual(id, '');
+  assert.match(errors[0], /ENOENT/);
+  assert.strictEqual(planner.tasks.size, 0);
+  assert.deepStrictEqual(runs, []);
+});
+
+const busyPlanner = async (t, size) => {
+  const now = THURSDAY + 10.5 * HOUR + MINUTE - 500;
+  const state = await mockPlanner(t, now);
+  const { planner } = state;
+  const queue = new Queue({ concurrency: 1, size, timeout: 1000 });
+  queue.take();
+  planner.topics.set('once', queue);
+  const id = await planner.add({ ...once('10:30'), run: 'lib.once' });
+  const task = planner.tasks.get(id);
+  return { ...state, queue, id, task };
+};
+
+const reopen = async (dir) => {
+  const planner = await createPlanner(dir);
+  const runs = [];
+  planner.invoke = async (task) => runs.push(task.id);
+  planner.open();
+  assert.ok(await settle(() => isEmpty(dir)));
+  return runs;
+};
+
+test('lib/planner - a task waiting at close runs on restart', async (t) => {
+  const { planner, runs, queue, id, task } = await busyPlanner(t, 1);
+  assert.ok(await settle(() => queue.waiting.size === 1));
+  planner.close();
+  queue.leave();
+  assert.ok(await settle(() => !task.executing));
+  assert.deepStrictEqual(runs, []);
+  assert.strictEqual(task.runCount, 0);
+  assert.ok(queue.empty);
+  assert.deepStrictEqual(await fsp.readdir(planner.path), [`${id}.json`]);
+  t.mock.timers.tick(HOUR);
+  assert.deepStrictEqual(await reopen(planner.path), [id]);
+});
+
+for (const size of [0, 1]) {
+  const reason = size ? 'timeout' : 'full queue';
+  test(`lib/planner - retry a one-time task after a ${reason}`, async (t) => {
+    const { planner, runs, queue, task, errors } = await busyPlanner(t, size);
+    if (size) t.mock.timers.tick(1000);
+    assert.ok(await settle(() => task?.timer));
+    assert.match(errors[0], size ? /timeout/ : /queue is full/);
+    assert.strictEqual(task.runCount, 0);
+    queue.leave();
+    t.mock.timers.tick(999);
+    assert.deepStrictEqual(runs, []);
+    t.mock.timers.tick(1);
+    assert.ok(await settle(() => isEmpty(planner.path)));
+    assert.strictEqual(runs.length, 1);
+    assert.strictEqual(task.runCount, 1);
+    assert.strictEqual(planner.tasks.size, 0);
+  });
+}
+
+test('lib/planner - a refused task survives a restart', async (t) => {
+  const { planner, runs, queue, id } = await busyPlanner(t, 0);
+  assert.ok(await settle(() => planner.tasks.get(id)?.timer));
+  planner.close();
+  queue.leave();
+  t.mock.timers.tick(HOUR);
+  assert.deepStrictEqual(runs, []);
+  assert.deepStrictEqual(await reopen(planner.path), [id]);
+});
+
+test('lib/planner - a failed due update leaves the task intact', async (t) => {
+  const fail = async () => {
+    throw new Error('Cannot rename');
+  };
+  t.mock.method(fsp, 'rename', fail, { times: 1 });
+  const { planner, task, id, errors } = await busyPlanner(t, 0);
+  assert.ok(await settle(() => task.timer));
+  assert.match(errors.at(-1), /Cannot rename/);
+  assert.deepStrictEqual(await fsp.readdir(planner.path), [`${id}.json`]);
+  t.mock.timers.tick(1000);
+  await planner.close();
+  assert.deepStrictEqual(await reopen(planner.path), [id]);
+});
+
+test('lib/planner - close saves a task before a place is free', async (t) => {
+  const { planner, queue, id } = await busyPlanner(t, 1);
+  await planner.close();
+  assert.strictEqual(queue.waiting.size, 1);
+  t.mock.timers.tick(HOUR);
+  assert.deepStrictEqual(await reopen(planner.path), [id]);
+});
+
+test('lib/planner - a removed waiter gives its place back', async (t) => {
+  const { planner, runs, queue, id, task } = await busyPlanner(t, 1);
+  assert.ok(await settle(() => queue.waiting.size === 1));
+  await planner.remove(id);
+  queue.leave();
+  assert.ok(await settle(() => !task.executing));
+  assert.deepStrictEqual(runs, []);
+  assert.ok(queue.empty);
+  assert.strictEqual(planner.topics.size, 0);
+  assert.ok(await isEmpty(planner.path));
+});
 
 test('lib/planner - a time of day runs once and is removed', async (t) => {
   const dir = await makeDir();

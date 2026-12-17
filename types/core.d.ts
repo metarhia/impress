@@ -14,9 +14,12 @@ export interface Task {
   run: string;
 }
 
-// A task without an interval, such as 'Thu 10:30', runs once
+// A task without an interval, such as 'Thu 10:30', runs once. If the
+// queue refuses it, it stays due across retries and restarts
 export interface Scheduler {
+  // The task id, or an empty string if scheduling or saving failed
   add(task: Task): Promise<string>;
+  // Also cancels a task waiting for a place in the queue
   remove(id: string): Promise<void>;
   stop(name?: string): Promise<void>;
 }
@@ -91,6 +94,7 @@ export interface Application extends EventEmitter {
   resources: Static;
   schemas: Schemas;
   scheduler: Scheduler;
+  // An unversioned unit uses its highest version with methods
   introspect: (units: Array<string>) => Promise<object>;
   invoke: (target: InvokeTarget) => Promise<unknown>;
   register(

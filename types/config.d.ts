@@ -78,6 +78,7 @@ export interface ProtectionConfig {
 }
 
 export interface LifecycleConfig {
+  // The first application's limit in milliseconds covers all applications
   start: number;
   stop: number;
   watch: number;

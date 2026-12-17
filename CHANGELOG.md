@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Reserve task ids from filenames. Log damaged files by name and load
+  the others. `scheduler.add` never overwrites a file and returns an
+  empty string if the write fails.
+- Keep a one-time task due across restarts if the queue is busy when its
+  time comes. Retry after one second if the queue is full or the wait
+  times out.
+  Shutdown and `remove(id)` prevent waiting tasks from starting.
+- Apply the startup timeout to all applications. Once an application is
+  ready, its workers restart on failure while others are still starting.
 - Write the last lines of the main thread and of the threads before the
   exit also when the reader of stdout or stderr is slow, as long as the
   `lifecycle.stop` of the shutdown allows. Lines past the buffer of a pipe
@@ -41,7 +50,8 @@
 - Run jobs of `application.invoke` and the scheduler under the rules of
   calls: `handler(args, context)` gets `context.signal`, shutdown refuses
   new jobs and gives running ones the `grace`, and synchronous functions
-  work. A failing `stop` hook no longer skips the other hooks.
+  work. Run synchronous and asynchronous `stop` hooks. Log failures and
+  continue shutdown through the remaining hooks, storage and the logger.
 - Sign out every open connection of a session deleted from the built-in
   provider.
 - Bus: send a body only for methods with `body`, so GET methods work.
@@ -52,10 +62,10 @@
   interval runs once and is removed, the current minute is due. Log a task
   that is removed at start because its moment has passed.
 - Load the other files of a directory when one file of `api`, `lib`, `db`,
-  `bus` or `domain` fails to load. Removing a unit file or directory of
-  `api` removes its methods, and a removed method no longer takes the
-  internal function of another version. Run the `stop` hook of a removed
-  module.
+  `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
+- Use the highest API version with methods for unversioned calls,
+  discovery and internal names as watched files disappear and return.
+  Remove empty versions, signatures and units.
 - Keep a working certificate while its files can not be used, such as a key
   renewed before its certificate. Remove it when `key.pem` or `cert.pem` is
   gone. Certificates and `resources` ignore `cache.maxFileSize`.

@@ -19,6 +19,7 @@ const { delay } = require('metautil');
 const { Queue } = require('../lib/queue.js');
 const { Procedure, ServiceProcedure } = require('../lib/procedure.js');
 const { Calls } = require('../lib/calls.js');
+const { Code } = require('../lib/code.js');
 
 test('services - register, call, introspect and remove', async () => {
   prepare();
@@ -470,6 +471,38 @@ test('shutdown continues cleanup after a transport failure', async () => {
   closing.console = { error: (error) => closing.stopped.push(error) };
   await closing.shutdown();
   assert.deepStrictEqual(closing.stopped, [failure, ...STOPPED]);
+});
+
+test('shutdown runs plain stop hooks and survives errors', async () => {
+  const closing = createClosing();
+  const errors = [];
+  closing.console = { error: (message) => errors.push(message) };
+  closing.execute = application.execute;
+  closing.absolute = (name) => name;
+  closing.domain = new Code('domain', closing);
+  const fail = () => {
+    throw new Error('sync');
+  };
+  closing.domain.tree = {
+    plain: { stop: () => closing.stopped.push('plain') },
+    throws: { stop: fail },
+    rejects: { stop: () => Promise.reject(new Error('async')) },
+    last: { stop: async () => closing.stopped.push('domain') },
+  };
+  closing.logger = { close: () => closing.stopped.push('logger') };
+  await closing.shutdown();
+  assert.deepStrictEqual(closing.stopped, [
+    'listener',
+    'clients',
+    'plain',
+    'domain',
+    'storage',
+    'lib',
+    'logger',
+  ]);
+  assert.strictEqual(errors.length, 2);
+  assert.match(errors[0], /: sync$/);
+  assert.match(errors[1], /: async$/);
 });
 
 test('shutdown - work inside the grace period completes', async () => {

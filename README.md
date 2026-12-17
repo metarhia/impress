@@ -59,6 +59,12 @@ Use API files for methods with declarative parameters and return values.
 Use [registered services](#services) to expose an existing library or a
 handler that closes over state created at startup.
 
+The directory `api/math` is version 1 and `api/math.2` is version 2.
+Unversioned calls, discovery and the internal methods of `api.math` use
+the highest version that has methods. Removing its last method brings
+back the previous version. When files return, the first method makes that
+version available again.
+
 ## Errors
 
 A method reports an expected failure by returning an error or a
@@ -432,6 +438,10 @@ async ({ challenge }, context) => {
 
 `application.scheduler.add({ name, every, args, run })` stores a task in
 `application/tasks` and calls the function named by `run` on a pool worker.
+It returns the task id on success or an empty string if scheduling or
+writing the file fails. Impress logs the error. At startup it logs a
+damaged file by name, leaves it in place and loads the other tasks.
+
 `every` follows `parseEvery` of Metautil and counts in UTC. A task with an
 interval, such as `'30d'`, repeats. A task without one, such as `'10:30'`,
 `'Thu 10:30'` or `'17th 10:00'`, runs once, at the next moment that
@@ -439,6 +449,12 @@ matches, and is then removed. The current minute counts as due. A task
 whose moment has passed is refused, and one that passed while the server
 was down is removed at start with a log entry. Stored tasks start when all
 applications have started, and shutdown stops their timers.
+
+If a one-time task comes due while its queue is busy, Impress records
+that in the task file. If the queue is full or the wait times out, Impress
+tries again after one second. If shutdown interrupts the wait or a retry,
+the task runs when the planner opens, even after its scheduled minute.
+`application.scheduler.remove(id)` also cancels a task waiting for a place.
 
 ## Threads
 
@@ -457,12 +473,16 @@ A job of `application.invoke` or of the scheduler is called as
 `handler(args, context)`. `context.signal` aborts with `ETIMEOUT` after
 `workers.timeout` and with code 503 when shutdown has given it the `grace`
 of `services.js`. Shutdown refuses new jobs and waits for running ones like
-for method calls. One failing `stop` hook of a module does not skip the
-others, so storage closes after a failed `domain` hook.
+for method calls. A module's `stop` hook can return a plain value or a
+promise. If it throws or the promise rejects, Impress logs the error and
+continues with the other hooks, storage and the logger.
 
-A thread that exits with an error is started again, after a pause of one
-second if it ran for less than that. A thread that fails to start exits
-with code 1. During the first start that ends the server with code 1.
+The first application's `lifecycle.start` limits the time for all
+applications in `.applications` to start. A timeout or a thread failure
+before its application is ready ends startup with code 1. Once its own
+application is ready, a thread that exits with an error is started again,
+even while other applications are starting. If the thread ran for less
+than a second, Impress waits one second before restarting it.
 
 ## TODO list
 

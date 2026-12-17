@@ -92,6 +92,8 @@ const openPlanner = () => {
   for (const app of impress.applications.values()) {
     if (app.ready !== app.threads.size) return;
   }
+  clearTimeout(impress.startTimer);
+  impress.initialization = false;
   impress.planner.open();
 };
 
@@ -105,8 +107,6 @@ const threadUnits = (app, worker, kind) => ({
       }
       app.ready++;
       if (app.threads.size !== app.ready) return;
-      clearTimeout(impress.startTimer);
-      impress.initialization = false;
       impress.console.info(`App started: ${app.path}`);
       for (const link of app.links.values()) link.send('thread', 'ready', {});
       openPlanner();
@@ -169,7 +169,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   // at once, so a lasting cause does not restart it in a tight loop
   worker.on('exit', (code) => {
     link.close();
-    if (impress.initialization) {
+    if (impress.initialization && app.ready !== app.threads.size) {
       return void exit('Can not start Application server', 1);
     }
     if (code === 0 || impress.stopping) return void removeThread(app, id);
@@ -253,14 +253,15 @@ const loadApplications = async () => {
 const stop = async (signal = 'SIGINT', code = 0) => {
   impress.stopping = true;
   impress.deadline = performance.now() + impress.config.lifecycle.stop;
-  impress.planner?.close();
+  const saved = impress.planner?.close();
   const portsClosed = new Promise((resolve) => {
     impress.console.info('Graceful shutdown in worker 0');
     const timeout = setTimeout(() => {
       impress.console.error('Exit with graceful shutdown timeout');
       resolve();
     }, impress.config.lifecycle.stop);
-    impress.close = () => {
+    impress.close = async () => {
+      await saved;
       clearTimeout(timeout);
       resolve();
     };
