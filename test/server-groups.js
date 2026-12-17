@@ -156,6 +156,19 @@ test('server groups - ports entries and balance targets', () => {
   assert.strictEqual(threads[3].cors, null);
 });
 
+test('server groups - a redirect group never runs the tests', () => {
+  const protocols = ['http/1.1'];
+  const edge = { ports: [80], protocols, redirect: 'https', application: true };
+  const api = { ports: [8000], protocols };
+  const threads = planThreads({ edge, api }, network);
+  const runTests = threads.map((thread) => thread.runTests);
+  assert.deepStrictEqual(runTests, [false, true]);
+  assert.deepStrictEqual(threads[0].target, {
+    protocol: 'https',
+    ports: [443],
+  });
+});
+
 test('server groups - one ports array is one thread', async () => {
   const first = await reservePort();
   const second = await reservePort();

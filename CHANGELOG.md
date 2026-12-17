@@ -33,6 +33,8 @@
   The class of an error can have any name.
 - Name the first ten mismatches in the answer to wrong arguments and the
   number of the others.
+- Give clients at most half of the time that is left in `lifecycle.stop` to
+  take their replies, so the `stop` hooks run in the rest.
 - Check the session of a call again after it has waited in a queue or for
   the guard. A call whose session was deleted, has expired or was replaced
   on its connection gets 403, and a newer session of the connection stays.
@@ -63,6 +65,8 @@
   `static`. `resources` can still have links to other places.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
+- Close the listener, the hooks, providers and the logger also when one of
+  them fails during shutdown.
 - Reserve task ids from filenames. Log damaged files by name and load
   the others. `scheduler.add` never overwrites a file and returns an
   empty string if the write fails.
@@ -71,6 +75,17 @@
   it. Shutdown and `remove(id)` prevent waiting tasks from starting.
   If no worker is available, interval tasks skip that run and
   `application.invoke` rejects with `ENOTHREAD`.
+- Apply the startup timeout to all applications. Once an application is
+  ready, its workers restart on failure while others are still starting.
+- Write the last lines of the main thread and of the threads before the
+  exit also when the reader of stdout or stderr is slow, as long as the
+  `lifecycle.stop` of the shutdown allows. Lines past the buffer of a pipe
+  were lost before.
+- Application tests: report every failed test and subtest with the names
+  of its parents, the message, the stack and the cause, also a thrown value
+  that is not an error. A test that replaces methods of `console` hides no
+  report, summary or time-out. A result counts once the reporter has it,
+  so a failure reported late no longer ends the run with code 0.
 - Answer an exception thrown by a method, its `validate` or a registered
   service with 500 and the status text unless it has a numeric code. The
   message and stack stay in the server log. Returned errors, timeouts and
@@ -92,10 +107,14 @@
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
   that still sets the fields fails validation.
+- Restart a thread that exits with an error also when its restart failed,
+  after a pause of one second if it ran for less. A thread that fails to
+  start exits with code 1. Shutdown no longer restarts threads.
 - Run jobs of `application.invoke` and the scheduler under the rules of
   calls: `handler(args, context)` gets `context.signal`, shutdown refuses
   new jobs and gives running ones the `grace`, and synchronous functions
-  work.
+  work. Run synchronous and asynchronous `stop` hooks. Log failures and
+  continue shutdown through the remaining hooks, storage and the logger.
 - Sign out every open connection of a session deleted from the built-in
   provider.
 - Bus: send a body only for methods with `body`, so GET methods work.
@@ -128,6 +147,9 @@
 - Scheduler: start stored tasks when all applications have started, so a
   task due in the minute of the start runs, and stop the timers when
   shutdown begins.
+- Emit `ready` on `application` of the application code when all threads
+  have started, as the declarations promised. A thread started again after
+  a failure gets it once it has started.
 - Add `application.register(unit, methods, { access, protect })` and return a
   cleanup function. Registered services and file methods share discovery,
   execution, cancellation and shutdown. Explicit system methods take priority
@@ -169,6 +191,8 @@
   call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
   They ran without a pause
+- Run application tests when the first group is a redirect with
+  `application: true`. The run passed without any tests
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
 - Stop serving certificate names after their removal or renewal, and cached

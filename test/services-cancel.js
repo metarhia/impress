@@ -7,6 +7,7 @@ const http = require('node:http');
 const { Metacom } = require('metacom');
 const {
   untilState,
+  requestStop,
   withApp,
   withClient,
 } = require('./helpers/services-harness.js');
@@ -16,6 +17,20 @@ const connect = async (port) => {
   await metacom.load('svc');
   return metacom;
 };
+
+test('shutdown sends the final plain WebSocket reply', async () => {
+  const config = { 'services.js': '({ grace: 0, timeout: 10000 });' };
+  await withApp(async (port, app) => {
+    await withClient(connect(port), async (metacom) => {
+      const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
+      const state = await untilState(port, (item) => item.started.length > 0);
+      assert.deepStrictEqual(state.started, [20000]);
+      requestStop(app.child);
+      assert.deepStrictEqual(await reply, { aborted: 503 });
+      assert.strictEqual(await app.state.exited, 0, app.state.output);
+    });
+  }, config);
+});
 
 test('services cancel - a cancel packet aborts the handler', async () => {
   await withApp(async (port) => {

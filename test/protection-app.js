@@ -9,8 +9,10 @@ const { subtle } = globalThis.crypto;
 
 const {
   call,
+  requestStop,
   result,
   sleep,
+  untilState,
   withApp,
   withClient,
 } = require('./helpers/services-harness.js');
@@ -198,6 +200,42 @@ const fails = async (metacom, code) => {
 
 const open = (port, options) =>
   Metacom.connect(`ws://127.0.0.1:${port}/api`, options);
+
+test('shutdown sends the final sealed WebSocket reply', async () => {
+  const server = await createPair();
+  const client = await createPair();
+  const protect = ['svc/long'];
+  const hook = identityHook(
+    `application.setProtection({
+    identity: { publicKey, privateKey },
+    trusted: ['${client.fingerprint}'],
+  });`,
+    server,
+  );
+  const extra = {
+    ...config({ protect, requireKey: true }),
+    'services.js': toSection({ grace: 0, timeout: 10000 }),
+  };
+  await withApp(
+    async (port, app) => {
+      await withClient(
+        open(port, sealed(server, client, protect)),
+        async (metacom) => {
+          await metacom.load('svc');
+          const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
+          await untilState(port, (state) => state.started.includes(20000));
+          assert.strictEqual(metacom.protection.endpoint.state, 'established');
+          requestStop(app.child);
+          assert.deepStrictEqual(await reply, { aborted: 503 });
+          assert.strictEqual(await app.state.exited, 0, app.state.output);
+        },
+      );
+    },
+    extra,
+    null,
+    { 'lib/keys/start.js': hook },
+  );
+});
 
 test('protection app - sealed calls run with the key of the peer', async () => {
   const server = await createPair();

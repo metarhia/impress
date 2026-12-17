@@ -3,12 +3,13 @@
 process.title = 'impress';
 
 const fsp = require('node:fs').promises;
+const { Socket } = require('node:net');
 const { Worker, MessageChannel } = require('node:worker_threads');
 const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { isError } = require('metautil');
+const { isError, delay } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
@@ -22,6 +23,9 @@ const WORKER_PATH = path.join(__dirname, 'lib/worker.js');
 const REPORTER_PATH = `file://${path.join(__dirname, 'lib/reporter.js')}`;
 const LOG_PATH = path.join(PATH, 'log');
 const CTRL_C = 3;
+const RESTART_MS = 1000;
+const STOP_MS = 5000;
+const OUTPUT_STEP_MS = 10;
 const LOG_OPTIONS = { path: LOG_PATH, home: PATH, workerId: 0 };
 const CONTEXT = metavm.createContext({ process });
 const CFG_OPTIONS = { mode: process.env.MODE, context: CONTEXT };
@@ -38,7 +42,43 @@ const impress = {
   applications: new Map(),
   loaded: false,
   lastWorkerId: 0,
+  outputs: new Set(),
+  deadline: 0,
   startTimer: null,
+};
+
+// Node installs synchronous writers on Windows stdio pipes. A full pipe
+// would block even the shutdown timer. Restore normal socket writes only
+// when both the per-stream override and the native switch are present.
+const enableAsyncOutput = (stream) => {
+  if (process.platform !== 'win32' || stream.isTTY) return;
+  if (!(stream instanceof Socket) || !Object.hasOwn(stream, '_write')) return;
+  if (stream._handle?.setBlocking?.(false) !== 0) return;
+  stream._write = Socket.prototype._write;
+  stream._writev = Socket.prototype._writev;
+};
+
+// Output of threads passes the main thread and waits in its stdout for a
+// slow reader. A pipe of a thread ends with the thread or a stream error.
+for (const target of [process.stdout, process.stderr]) {
+  enableAsyncOutput(target);
+  target.on('unpipe', (output) => impress.outputs.delete(output));
+}
+
+const isWritten = () => {
+  if (impress.outputs.size > 0) return false;
+  const streams = [process.stdout, process.stderr];
+  return streams.every((stream) => stream.writableLength === 0);
+};
+
+// The last lines tell why a server stopped. The wait ends at the deadline
+// of the shutdown, so a reader that never reads can not hold the process.
+const flushOutput = async () => {
+  const limit = impress.config?.lifecycle.stop ?? STOP_MS;
+  const deadline = impress.deadline || performance.now() + limit;
+  while (!isWritten() && performance.now() < deadline) {
+    await delay(OUTPUT_STEP_MS);
+  }
 };
 
 const exit = async (message, code) => {
@@ -46,6 +86,7 @@ const exit = async (message, code) => {
   impress.finalization = true;
   impress.console.info(message);
   if (impress.logger?.active) await impress.logger.close();
+  await flushOutput();
   process.exit(code);
 };
 
@@ -64,23 +105,23 @@ const openPlanner = () => {
   for (const app of impress.applications.values()) {
     if (app.ready !== app.threads.size) return;
   }
+  clearTimeout(impress.startTimer);
+  impress.initialization = false;
   impress.planner.open();
-};
-
-const sendAll = (app, unit, name, data) => {
-  for (const link of app.links.values()) link.send(unit, name, data);
 };
 
 const threadUnits = (app, worker, kind) => ({
   thread: {
     started: async () => {
       if (kind === 'worker') app.pool.add(worker);
+      // A thread started again after a failure joins threads that run
+      if (app.ready === app.threads.size) {
+        return void app.links.get(worker)?.send('thread', 'ready', {});
+      }
       app.ready++;
       if (app.threads.size !== app.ready) return;
-      clearTimeout(impress.startTimer);
-      impress.initialization = false;
       impress.console.info(`App started: ${app.path}`);
-      sendAll(app, 'thread', 'ready', {});
+      for (const link of app.links.values()) link.send('thread', 'ready', {});
       openPlanner();
     },
     terminate: async ({ code }) => {
@@ -97,6 +138,13 @@ const threadUnits = (app, worker, kind) => ({
   },
 });
 
+const removeThread = (app, id) => {
+  app.threads.delete(id);
+  if (app.threads.size > 0) return;
+  impress.applications.delete(app.path);
+  if (impress.applications.size === 0) impress.close();
+};
+
 const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   const { port1, port2 } = new MessageChannel();
   const { path: dir } = app;
@@ -105,7 +153,10 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   const transferList = [port2];
   const trackUnmanagedFds = true;
   const options = { trackUnmanagedFds, workerData, execArgv, transferList };
+  const startedAt = performance.now();
   const worker = new Worker(WORKER_PATH, options);
+  impress.outputs.add(worker.stdout);
+  impress.outputs.add(worker.stderr);
   const link = new MetacomPeer({ port: port1 });
   const units = threadUnits(app, worker, kind);
   const names = Object.keys(units);
@@ -126,15 +177,20 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
     impress.console.error(error.message);
   });
 
+  // A thread that fails is started again, after a pause if it failed
+  // at once, so a lasting cause does not restart it in a tight loop
   worker.on('exit', (code) => {
     link.close();
-    if (code !== 0) startWorker(app, kind, thread, id);
-    else app.threads.delete(id);
-    if (impress.initialization) exit('Can not start Application server', 1);
-    if (app.threads.size === 0) {
-      impress.applications.delete(app.path);
-      if (impress.applications.size === 0) impress.close();
+    if (impress.initialization && app.ready !== app.threads.size) {
+      return void exit('Can not start Application server', 1);
     }
+    if (code === 0 || impress.stopping) return void removeThread(app, id);
+    const lifetime = performance.now() - startedAt;
+    const delay = lifetime < RESTART_MS ? RESTART_MS : 0;
+    setTimeout(() => {
+      if (impress.stopping) removeThread(app, id);
+      else startWorker(app, kind, thread, id);
+    }, delay);
   });
 };
 
@@ -208,6 +264,7 @@ const loadApplications = async () => {
 
 const stop = async (signal = 'SIGINT', code = 0) => {
   impress.stopping = true;
+  impress.deadline = performance.now() + impress.config.lifecycle.stop;
   const saved = impress.planner?.close();
   const portsClosed = new Promise((resolve) => {
     impress.console.info('Graceful shutdown in worker 0');
@@ -232,6 +289,10 @@ const stop = async (signal = 'SIGINT', code = 0) => {
 };
 
 process.removeAllListeners('warning');
+process.stdout.on('error', (error) => {
+  if (impress.logger) impress.logger.toStdout = {};
+  if (error.code !== 'EPIPE') logError('Standard output')(error);
+});
 process.on('warning', logError('warning'));
 process.on('uncaughtException', logError('Uncaught exception'));
 process.on('unhandledRejection', logError('Unhandled rejection'));

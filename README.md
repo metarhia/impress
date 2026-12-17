@@ -323,9 +323,17 @@ without the file, and `0` switches it off. Durations are in milliseconds.
 Shutdown rejects new and queued calls with 503. Active handlers get `grace`
 milliseconds to finish, then receive an abort with code 503. The default
 grace is half of `lifecycle.stop` rounded down and must be shorter than
-that outer deadline. Impress waits for handlers before stopping domain
-modules, storage and libraries. A handler that ignores its signal can delay
-shutdown until the main process forces exit.
+that outer deadline. Impress waits for handlers before closing listeners,
+connections, domain modules, storage and libraries. A handler that ignores
+its signal can delay shutdown until the main process forces exit.
+
+Before closing the listener, Impress gives Metacom half of the remaining time
+in `lifecycle.stop` to seal pending replies and finish local writes, and then
+half of what is left to close the connections. The rest is for the `stop`
+hooks, storage and libraries, so a client that does not read its reply can not
+keep them from running. If a wait expires, Impress logs a warning and
+continues shutdown. The client can still disconnect before receiving a reply.
+Check the stored result before retrying a write whose outcome is unknown.
 
 ## Protection of connections
 
@@ -505,7 +513,9 @@ the call settles); threads serve `thread/stop` and, with application code,
 `pool/run` and `pool/idle`. A job that ignores its signal outlives its
 reply, so it holds its worker until `pool/idle` tells that it has ended, or
 the worker has been replaced. A `thread/ready` event tells threads that all
-of them started.
+of them started, and application code gets it as the `ready` event of
+`application`. A thread started again after a failure gets it once it has
+started.
 
 A worker runs any number of shared jobs at once, or one job with
 `exclusive: true` alone. An exclusive job claims the worker with the fewest
@@ -520,7 +530,15 @@ after `workers.timeout` and with code 503 when shutdown has given it the `grace`
 of `services.js`. Shutdown refuses new jobs and waits for running ones like
 for method calls. A module's `stop` hook can return a plain value or a
 promise. If it throws or the promise rejects, Impress logs the error and
-continues with the other hooks, storage and the logger.
+continues with the other hooks, storage and the logger. The same goes for
+a listener or a protocol provider that fails to close.
+
+The first application's `lifecycle.start` limits the time for all
+applications in `.applications` to start. A timeout or a thread failure
+before its application is ready ends startup with code 1. Once its own
+application is ready, a thread that exits with an error is started again,
+even while other applications are starting. If the thread ran for less
+than a second, Impress waits one second before restarting it.
 
 ## TODO list
 

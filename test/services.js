@@ -20,6 +20,7 @@ const { delay } = require('metautil');
 const { Queue } = require('../lib/queue.js');
 const { Procedure, ServiceProcedure } = require('../lib/procedure.js');
 const { Calls } = require('../lib/calls.js');
+const { Code } = require('../lib/code.js');
 
 test('services - register, call, introspect and remove', async () => {
   prepare();
@@ -442,7 +443,7 @@ test('services - a removed unit keeps its limit for its calls', async () => {
   assert.strictEqual(counts.size, 0);
 });
 
-const STOPPED = ['domain', 'storage', 'lib', 'listener', 'clients'];
+const STOPPED = ['listener', 'clients', 'domain', 'storage', 'lib'];
 
 const createClosing = (drain = async () => true) => {
   const stopped = [];
@@ -478,6 +479,100 @@ const track = () => {
   state.ready = () => waitFor(() => state.started);
   return state;
 };
+
+test('shutdown drains replies within the remaining budget', async (t) => {
+  const closing = createClosing(async (remaining) => {
+    closing.stopped.push(remaining);
+    return false;
+  });
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  closing.calls.close = async () => {
+    now += 350.5;
+  };
+  closing.console = { warn: (message) => closing.stopped.push(message) };
+  await closing.shutdown();
+  const [remaining, warning, ...steps] = closing.stopped;
+  // Half of the time that is left, the rest is for the stop hooks
+  assert.strictEqual(remaining, 324);
+  assert.match(warning, /RPC replies/);
+  assert.deepStrictEqual(steps, STOPPED);
+});
+
+test('shutdown leaves clients that never close', async () => {
+  const closing = createClosing();
+  closing.config.lifecycle.stop = 100;
+  const warnings = [];
+  closing.console = { warn: (message) => warnings.push(message) };
+  closing.server.close = () => new Promise(() => {});
+  await closing.shutdown();
+  assert.deepStrictEqual(warnings, ['Timed out closing connections']);
+  const steps = STOPPED.filter((name) => name !== 'clients');
+  assert.deepStrictEqual(closing.stopped, steps);
+});
+
+test('shutdown continues cleanup after a transport failure', async () => {
+  const failure = new Error('Write failed');
+  const closing = createClosing(async () => {
+    throw failure;
+  });
+  closing.console = { error: (error) => closing.stopped.push(error) };
+  await closing.shutdown();
+  assert.deepStrictEqual(closing.stopped, [failure, ...STOPPED]);
+});
+
+test('shutdown goes on when the network fails to close', async () => {
+  const closing = createClosing();
+  const fail = (name) => async () => {
+    throw new Error(name);
+  };
+  const errors = [];
+  closing.console = { error: ({ message }) => errors.push(message) };
+  closing.listener.close = fail('listener');
+  closing.server.close = fail('clients');
+  closing.providers = [{ stop: fail('provider') }];
+  closing.logger = { close: async () => closing.stopped.push('logger') };
+  await closing.shutdown();
+  assert.deepStrictEqual(errors, ['listener', 'clients', 'provider']);
+  assert.deepStrictEqual(closing.stopped, [
+    'domain',
+    'storage',
+    'lib',
+    'logger',
+  ]);
+});
+
+test('shutdown runs plain stop hooks and survives errors', async () => {
+  const closing = createClosing();
+  const errors = [];
+  closing.console = { error: (message) => errors.push(message) };
+  closing.execute = application.execute;
+  closing.absolute = (name) => name;
+  closing.domain = new Code('domain', closing);
+  const fail = () => {
+    throw new Error('sync');
+  };
+  closing.domain.tree = {
+    plain: { stop: () => closing.stopped.push('plain') },
+    throws: { stop: fail },
+    rejects: { stop: () => Promise.reject(new Error('async')) },
+    last: { stop: async () => closing.stopped.push('domain') },
+  };
+  closing.logger = { close: () => closing.stopped.push('logger') };
+  await closing.shutdown();
+  assert.deepStrictEqual(closing.stopped, [
+    'listener',
+    'clients',
+    'plain',
+    'domain',
+    'storage',
+    'lib',
+    'logger',
+  ]);
+  assert.strictEqual(errors.length, 2);
+  assert.match(errors[0], /: sync$/);
+  assert.match(errors[1], /: async$/);
+});
 
 test('shutdown - work inside the grace period completes', async () => {
   const closing = createClosing();
