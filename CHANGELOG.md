@@ -35,6 +35,10 @@
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
   that still sets the fields fails validation.
+- Bus: send a body only for methods with `body`, so GET methods work.
+  Encode each path argument as one segment and refuse empty values, `.` and
+  `..`. A value with `/`, such as `Europe/Kyiv`, stays one segment. Send
+  query parameters with `0` and `false`.
 - Remove `metarhia.config` from the types. Application code never had it.
 - Remove the dependency `js-yaml`, which Impress did not use. An application
   that uses it lists it in its own `package.json`.
