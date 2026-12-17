@@ -5,10 +5,11 @@
 - Reserve task ids from filenames. Log damaged files by name and load
   the others. `scheduler.add` never overwrites a file and returns an
   empty string if the write fails.
-- Keep a one-time task due across restarts if the queue is busy when its
-  time comes. Retry after one second if the queue is full or the wait
-  times out.
-  Shutdown and `remove(id)` prevent waiting tasks from starting.
+- Keep a one-time task due across restarts while it waits for a queue
+  slot or a worker. Retry after one second if the queue or pool refuses
+  it. Shutdown and `remove(id)` prevent waiting tasks from starting.
+  If no worker is available, interval tasks skip that run and
+  `application.invoke` rejects with `ENOTHREAD`.
 - Apply the startup timeout to all applications. Once an application is
   ready, its workers restart on failure while others are still starting.
 - Write the last lines of the main thread and of the threads before the
@@ -30,12 +31,12 @@
 - Add optional `trustedProxies` to server groups and pass it to Metacom, so
   that `context.client.source` is the visitor's address behind an HTTP
   proxy. A wrong entry stops the start with the path of the setting.
-- Breaking: `client` limits of `services.js` count the calls of a visitor,
-  not of a connection: the key that `application.setLimitKey(fn)` names,
-  such as an account, or else `context.client.source`. HTTP requests and
-  several WebSocket connections of one visitor share it. An exception of
-  the key function refuses the call with 503. The section's `client` also
-  covers API files and discovery.
+- Breaking: `client` limits of `services.js` count calls per visitor across
+  HTTP requests and WebSocket connections. `application.setLimitKey(fn)`
+  can name the visitor, for example by account. The default is the IPv4
+  address or IPv6 `/64` of `context.client.source`. IPv4-mapped addresses
+  count as IPv4. If the key function throws, the call gets 503.
+  The section's `client` also covers API files and discovery.
 - Add `application.setGuard((context, { unit, method }, args) => error)`,
   one check of the application for every call of a client, after
   admission and before the arguments are checked. A returned error is the
@@ -68,7 +69,9 @@
   Remove empty versions, signatures and units.
 - Keep a working certificate while its files can not be used, such as a key
   renewed before its certificate. Remove it when `key.pem` or `cert.pem` is
-  gone. Certificates and `resources` ignore `cache.maxFileSize`.
+  gone. Process changes in order within each folder so a late read cannot
+  bring back a removed certificate. Certificates and `resources` ignore
+  `cache.maxFileSize`.
 - Static files: answer byte ranges of cached files, send `Content-Length`
   and `Accept-Ranges` for files read from the disk, decode request paths
   and answer 400 for a broken encoding. Remove the unused compression.

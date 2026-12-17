@@ -54,8 +54,8 @@ export interface NetworkConfig {
 
 export interface ServiceLimits {
   timeout?: number;
-  // Calls in flight per visitor: the key named by application.setLimitKey
-  // or the address. The section's value also covers API files
+  // Calls in flight per key named by application.setLimitKey, IPv4 address
+  // or IPv6 /64. The section's value also covers API files
   client?: number;
   queue?: NetworkConfig['queue'];
 }

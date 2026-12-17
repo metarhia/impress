@@ -14,12 +14,12 @@ export interface Task {
   run: string;
 }
 
-// A task without an interval, such as 'Thu 10:30', runs once. If the
-// queue refuses it, it stays due across retries and restarts
+// A one-time task refused by the queue or worker pool stays due across
+// retries and restarts. An interval task waits for the next interval
 export interface Scheduler {
   // The task id, or an empty string if scheduling or saving failed
   add(task: Task): Promise<string>;
-  // Also cancels a task waiting for a place in the queue
+  // Also cancels a task waiting for a queue slot or a worker
   remove(id: string): Promise<void>;
   stop(name?: string): Promise<void>;
 }
@@ -70,8 +70,8 @@ export interface ServiceOptions {
   protect?: boolean;
 }
 
-// Key of the client limits for a call, such as the account of a signed-in
-// person. Undefined or an empty string count the call by its address
+// A non-empty key is used as given. Otherwise calls count by IPv4 address
+// (including IPv4-mapped IPv6) or by IPv6 /64
 export type LimitKey = (context: Context) => string | undefined;
 
 // Decides whether a call of a client may run: nothing lets it run, an error
@@ -96,6 +96,7 @@ export interface Application extends EventEmitter {
   scheduler: Scheduler;
   // An unversioned unit uses its highest version with methods
   introspect: (units: Array<string>) => Promise<object>;
+  // Rejects with ENOTHREAD if the pool cannot supply a worker
   invoke: (target: InvokeTarget) => Promise<unknown>;
   register(
     unit: string,

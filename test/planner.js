@@ -8,6 +8,7 @@ const fsp = require('node:fs').promises;
 
 const { quiet } = require('./helpers/host.js');
 const { Planner } = require('../lib/planner.js');
+const { WorkerPool } = require('../lib/pool.js');
 const { Queue } = require('../lib/queue.js');
 
 const CONFIG = { concurrency: 5, size: 20, timeout: 1000 };
@@ -293,6 +294,87 @@ const reopen = async (dir) => {
   assert.ok(await settle(() => isEmpty(dir)));
   return runs;
 };
+
+const busyPool = async (t, every = '10:30') => {
+  const now = THURSDAY + 10.5 * HOUR + MINUTE - 500;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+  const pool = new WorkerPool({ timeout: 100 });
+  pool.add('worker');
+  const calls = [];
+  const call = async (unit, method) => calls.push(method);
+  const links = new Map([['worker', { call }]]);
+  const app = { pool, links, config: { workers: { timeout: 100 } } };
+  const applications = new Map([['app', app]]);
+  const options = { applications, console: quiet };
+  const planner = await new Planner(await makeDir(), CONFIG, options);
+  const id = await planner.add({ ...once(every), run: 'lib.job' });
+  const task = planner.tasks.get(id);
+  planner.open();
+  return { planner, pool, calls, task, id };
+};
+
+test('lib/planner - retry a one-time task after a pool timeout', async (t) => {
+  const { planner, pool, calls, task, id } = await busyPool(t);
+  t.mock.timers.tick(100);
+  assert.ok(await settle(() => !task.executing));
+  assert.strictEqual(task.runCount, 0);
+  assert.strictEqual(task.lastStart, 0);
+  assert.strictEqual(planner.topics.size, 0);
+  const file = path.join(planner.path, `${id}.json`);
+  assert.strictEqual(JSON.parse(await fsp.readFile(file, 'utf8')).due, true);
+  pool.release('worker');
+  t.mock.timers.tick(999);
+  assert.deepStrictEqual(calls, []);
+  t.mock.timers.tick(1);
+  assert.ok(await settle(() => isEmpty(planner.path)));
+  assert.deepStrictEqual(calls, ['run']);
+  assert.strictEqual(task.runCount, 1);
+  assert.strictEqual(planner.tasks.size, 0);
+});
+
+test('lib/planner - a job that throws ENOTHREAD runs once', async (t) => {
+  const { planner, runs } = await mockPlanner(t, THURSDAY);
+  planner.invoke = async (task) => {
+    runs.push(task.id);
+    const error = new Error('No thread available');
+    error.code = 'ENOTHREAD';
+    throw error;
+  };
+  const id = await planner.add({ ...once('00:00'), run: 'lib.job' });
+  assert.ok(await settle(() => isEmpty(planner.path)));
+  assert.deepStrictEqual(runs, [id]);
+});
+
+for (const action of ['close', 'remove']) {
+  test(`lib/planner - ${action} while waiting for a worker`, async (t) => {
+    const { planner, pool, calls, task, id } = await busyPool(t);
+    if (action === 'close') await planner.close();
+    else await planner.remove(id);
+    pool.release('worker');
+    t.mock.timers.tick(HOUR);
+    assert.ok(await settle(() => !task.executing));
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(pool.available, 1);
+    assert.strictEqual(task.timer, null);
+    const expected = action === 'close' ? [id] : [];
+    assert.deepStrictEqual(await reopen(planner.path), expected);
+  });
+}
+
+test('lib/planner - a pool refusal skips one interval', async (t) => {
+  const { planner, pool, calls, task } = await busyPool(t, '1h');
+  t.mock.timers.tick(HOUR);
+  t.mock.timers.tick(100);
+  assert.ok(await settle(() => !task.executing));
+  assert.strictEqual(task.runCount, 0);
+  pool.release('worker');
+  t.mock.timers.tick(HOUR - 1);
+  assert.deepStrictEqual(calls, []);
+  t.mock.timers.tick(1);
+  assert.ok(await settle(() => task.runCount === 1));
+  assert.deepStrictEqual(calls, ['run']);
+  await planner.stop();
+});
 
 test('lib/planner - a task waiting at close runs on restart', async (t) => {
   const { planner, runs, queue, id, task } = await busyPlanner(t, 1);

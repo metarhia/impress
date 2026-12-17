@@ -39,6 +39,32 @@ const createGate = () => {
   return gate;
 };
 
+test('clients - IPv6 addresses in one /64 share the limit', async () => {
+  prepare({ client: 1 });
+  application.register('svc', { run: async () => 'done' });
+  const proc = application.getMethod('svc', '*', 'run');
+  const context = (source) => ({ client: { source } });
+  const held = context('2001:0DB8:0000:1:2:3:4:5');
+  await proc.enter(held);
+  const run = (source) => callMethod('svc', 'run', context(source));
+  await assert.rejects(run('2001:db8:0:1::9'), { code: 429 });
+  await assert.rejects(run('2001:db8::1:0:0:0:1'), { code: 429 });
+  assert.strictEqual(await run('2001:db8:0:2::9'), 'done');
+  application.setLimitKey(({ client }) => client.source);
+  assert.strictEqual(await run('2001:db8:0:1::9'), 'done');
+  proc.leave(held);
+  assert.strictEqual(application.services.clients.get('').counts.size, 0);
+});
+
+test('clients - mapped addresses share the IPv4 limit', () => {
+  prepare();
+  const key = (source) => application.limitKey({ client: { source } });
+  assert.strictEqual(key('::ffff:192.0.2.1'), key('192.0.2.1'));
+  assert.strictEqual(key('0:0:0:0:0:FFFF:c000:201'), key('192.0.2.1'));
+  assert.notStrictEqual(key('::ffff:192.0.2.2'), key('192.0.2.1'));
+  assert.strictEqual(key('::192.0.2.1'), key('::1'));
+});
+
 const LEVELS = [
   ['application', { client: 2 }, ''],
   ['unit', { units: { svc: { client: 2 } } }, 'svc'],

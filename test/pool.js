@@ -6,7 +6,7 @@ const { callLimit, WorkerPool, runOnPool } = require('../lib/pool.js');
 
 const CONFIG = { workers: { timeout: 100 } };
 const CLOSED = { message: 'Link closed' };
-const BUSY = { message: 'No thread available' };
+const BUSY = { message: 'No thread available', code: 'ENOTHREAD' };
 
 // Workers are names. Their calls stay pending until they are settled.
 const createApp = (names) => {
@@ -57,6 +57,14 @@ test('lib/pool - a worker is busy until it has started', async () => {
   call.resolve('done');
   assert.strictEqual(await waiting, 'done');
   assert.strictEqual(app.pool.isFree('a'), true);
+});
+
+test('lib/pool - a worker lost before the call refuses it', async () => {
+  const app = createApp(['a']);
+  const waiting = runOnPool(app, shared);
+  app.crash('a');
+  await assert.rejects(waiting, BUSY);
+  assert.strictEqual(app.calls.length, 0);
 });
 
 test('lib/pool - a shared call returns the worker it waited for', async () => {

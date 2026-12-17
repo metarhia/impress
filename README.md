@@ -120,6 +120,11 @@ like the others, so `tls` and `domains` apply to them too.
 `timeouts.request` of the group limits the execution of its methods. A
 method that runs out of time is answered with 408.
 
+Impress reads `key.pem` and `cert.pem` from each folder under `cert`.
+It handles changes in order within each folder. If either file is removed,
+Impress stops serving that certificate. If the files do not match during
+renewal, Impress keeps serving the previous certificate.
+
 Behind an HTTP proxy such as nginx, list its addresses in `trustedProxies`
 of the group, so that `context.client.source` is the visitor's address
 taken from `X-Forwarded-For` instead of the proxy's:
@@ -228,19 +233,21 @@ services. Its `client` limits API files too. Durations are in milliseconds.
 1. Each configured `client` limit counts queued and running calls of one
    visitor. All three scopes apply together. Exceeding any limit returns
    429 before admission. The section's `client` also covers API files and
-   discovery. A visitor is the address `context.client.source`, see
-   `trustedProxies` behind an HTTP proxy, unless the application names
-   another key, such as the account of a signed-in person:
+   discovery. By default Impress counts calls by IPv4 address or IPv6
+   `/64` network, using `context.client.source` (see `trustedProxies`).
+   IPv4-mapped IPv6 addresses share the count of the IPv4 address.
+   The application can name another key, such as a signed-in account.
 
    ```js
    application.setLimitKey((context) => accounts.get(context.client));
    ```
 
    The function runs before admission for every call that a limit covers.
-   Return a string, or `undefined` or `''` to count the call by its address.
-   Keys and addresses share one space, so prefix account IDs if they can
-   look like an address. An exception in the function refuses the call
-   with 503 and the status text, and its stack goes to the server log.
+   Impress uses a non-empty string as given. Return `undefined` or `''` for
+   the default. Keys and addresses share one space, so prefix account IDs
+   if they can look like an address or subnet. An exception in the function
+   refuses the call with 503 and the status text, and its stack goes to the
+   server log.
 
    An application can also decide whether a call may run at all, such as
    by the state of the account, in one place for every method:
@@ -450,11 +457,14 @@ whose moment has passed is refused, and one that passed while the server
 was down is removed at start with a log entry. Stored tasks start when all
 applications have started, and shutdown stops their timers.
 
-If a one-time task comes due while its queue is busy, Impress records
-that in the task file. If the queue is full or the wait times out, Impress
-tries again after one second. If shutdown interrupts the wait or a retry,
-the task runs when the planner opens, even after its scheduled minute.
-`application.scheduler.remove(id)` also cancels a task waiting for a place.
+If the queue is full, the wait times out or the pool has no worker for a
+one-time task, Impress keeps the task due in its file and tries again
+after one second. If shutdown interrupts the wait or a retry, the task
+runs when the planner opens, even after its scheduled minute.
+`application.scheduler.remove(id)` also cancels a task waiting for a
+queue slot or a worker. An interval task that gets no worker waits for
+its next interval. Once Impress sends a job to a worker, a failure or
+lost reply counts as a run.
 
 ## Threads
 
@@ -469,7 +479,8 @@ tells it has ended, or after the worker has been replaced. A `thread/ready` even
 and application code gets it as the `ready` event of `application`. A
 thread started again after a failure gets it once it has started.
 
-A job of `application.invoke` or of the scheduler is called as
+If the pool cannot supply a worker, `application.invoke` rejects with
+`ENOTHREAD`. A job of `application.invoke` or of the scheduler is called as
 `handler(args, context)`. `context.signal` aborts with `ETIMEOUT` after
 `workers.timeout` and with code 503 when shutdown has given it the `grace`
 of `services.js`. Shutdown refuses new jobs and waits for running ones like

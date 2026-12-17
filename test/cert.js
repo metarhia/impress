@@ -52,6 +52,28 @@ test('lib/cert - exact name wins over a wildcard', () => {
   assert.strictEqual(cert.contextFor('notexample.com'), null);
 });
 
+test('lib/cert - a late read cannot bring back a removed name', async () => {
+  const cert = new Cert('cert', application);
+  const pending = Promise.withResolvers();
+  const file = path.join(cert.path, 'a', 'cert.pem');
+  let reads = 0;
+  cert.read = (folder) => {
+    if (folder === 'b') return { domains: ['b.test'], context: {} };
+    return ++reads === 1 ? pending.promise : null;
+  };
+  cert.create = (files) => files;
+  const change = cert.change(file);
+  const removal = cert.delete(file);
+  await cert.update('b');
+  assert.ok(cert.contextFor('b.test'));
+  const started = reads;
+  pending.resolve({ domains: ['a.test'], context: {} });
+  await Promise.all([change, removal]);
+  assert.strictEqual(cert.contextFor('a.test'), null);
+  assert.strictEqual(started, 1);
+  assert.strictEqual(reads, 2);
+});
+
 const KEY_ARGS = '-newkey rsa:2048 -nodes -days 1';
 
 const writeCert = (dir, names) => {
