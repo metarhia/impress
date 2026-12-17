@@ -80,6 +80,10 @@
   work.
 - Sign out every open connection of a session deleted from the built-in
   provider.
+- Bus: send a body only for methods with `body`, so GET methods work.
+  Encode each path argument as one segment and refuse empty values, `.` and
+  `..`. A value with `/`, such as `Europe/Kyiv`, stays one segment. Send
+  query parameters with `0` and `false`.
 - Scheduler: run tasks for a weekday or a later date. A task without an
   interval runs once and is removed, the current minute is due. Log a task
   that is removed at start because its moment has passed.
