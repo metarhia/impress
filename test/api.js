@@ -6,13 +6,21 @@ const path = require('node:path');
 
 const metavm = require('metavm');
 const { createHost } = require('./helpers/host.js');
+const {
+  application: server,
+  prepare,
+  callMethod,
+} = require('./helpers/services.js');
+const { Calls } = require('../lib/calls.js');
 const { Api } = require('../lib/api.js');
 
 const application = createHost({
+  calls: new Calls(),
+  services: { clientLimits: () => [] },
   sandbox: metavm.createContext({ api: {} }),
-  config: { network: { timeouts: {} } },
+  config: {},
+  timeouts: {},
 });
-const server = { ...application };
 
 test('lib/api load - should load API correctly', async () => {
   const api = new Api('api', application);
@@ -91,9 +99,57 @@ test('deleting a unit file or directory removes its methods', async () => {
   assert.strictEqual(app.sandbox.api.math, undefined);
 });
 
+test('deleting the newest API version restores the previous one', async (t) => {
+  prepare();
+  server.createSandbox();
+  const { api } = server;
+  const file = (version, name) =>
+    path.join(api.path, `math.${version}`, `${name}.js`);
+  const script = async (file) => () => ({ method: () => file });
+  t.mock.method(api, 'createScript', script);
+  const add = file(10, 'add');
+  const sub = file(10, 'sub');
+  for (const version of [1, 2, 10]) {
+    await api.change(file(version, 'add'));
+    await api.change(file(version, 'sub'));
+  }
+  const defaultVersion = () => api.collection.math.default;
+  api.delete(add);
+  assert.strictEqual(defaultVersion(), 10);
+  assert.strictEqual(server.sandbox.api.math.sub(), sub);
+  assert.strictEqual(server.sandbox.api.math.add, undefined);
+  api.delete(sub);
+  assert.strictEqual(defaultVersion(), 2);
+  assert.strictEqual(api.getMethods('math', '10'), null);
+  assert.strictEqual(await callMethod('math', 'add'), file(2, 'add'));
+  assert.deepStrictEqual(Object.keys(server.introspect(['math']).math), [
+    'add',
+    'sub',
+  ]);
+  // Application code may keep the object of a unit
+  const internal = server.sandbox.api.math;
+  assert.strictEqual(internal.add(), file(2, 'add'));
+  assert.strictEqual(internal.sub(), file(2, 'sub'));
+
+  // The watcher reports the returning files one at a time
+  await api.change(sub);
+  assert.strictEqual(internal.add, undefined);
+  await api.change(add);
+  await api.change(file(1, 'add'));
+  assert.strictEqual(defaultVersion(), 10);
+  assert.strictEqual(internal.add(), add);
+  assert.strictEqual(internal.sub(), sub);
+  api.delete(path.dirname(add));
+  assert.strictEqual(defaultVersion(), 2);
+  assert.strictEqual(internal.add(), file(2, 'add'));
+  for (const version of [1, 2]) api.delete(path.dirname(file(version, 'add')));
+  assert.deepStrictEqual(server.introspect(['math']), {});
+});
+
 // Scripts by the path of their file. An error is thrown instead of a script.
 const createApi = (t, scripts) => {
-  server.sandbox = { api: {} };
+  prepare();
+  server.createSandbox();
   const api = new Api('api', server);
   t.mock.method(api, 'createScript', async (filePath) => {
     const exports = await scripts[api.relative(filePath)];
@@ -121,6 +177,7 @@ test('a reloaded unit file loses the methods it has no more', async (t) => {
   await change('math.js');
   assert.deepStrictEqual(names('math'), ['add', 'mul']);
   assert.strictEqual(api.getMethod('math', '1', 'sub'), null);
+  assert.strictEqual(api.getMethod('math', '1', 'add').access, 'session');
   const { math } = server.sandbox.api;
   assert.deepStrictEqual(Object.keys(math).toSorted(), [
     'add',
@@ -147,7 +204,11 @@ test('a broken replacement keeps the last valid methods', async (t) => {
   const { api, change } = createApi(t, scripts);
   await change('math.js');
   const before = api.getMethod('math', '*', 'add');
-  const broken = [new SyntaxError('Broken'), { plugin: 'metautil/unknown' }];
+  const broken = [
+    new SyntaxError('Broken'),
+    { timeout: -1, add: async () => 2 },
+    { plugin: 'metautil/unknown' },
+  ];
   for (const exports of broken) {
     scripts['math.js'] = exports;
     await assert.rejects(change('math.js'));

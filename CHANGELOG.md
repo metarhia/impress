@@ -2,19 +2,53 @@
 
 ## [Unreleased]
 
+- Breaking: `client` of `services.js` is 64 by default, also without the file.
+  A visitor with more calls in flight gets 429. `client: 0` switches the
+  limit off.
+- Breaking: a thrown error keeps its message and numeric code for the client
+  only if it is an `Error` or `DomainError` of Metautil, as in application
+  code. Other exceptions with a numeric code, such as a `DOMException` or an
+  error of a driver, are answered 500 like those without one. So are those
+  with the code `ETIMEOUT` or `EPROTECTION` that Metacom has not made, such as
+  a timeout of `node:dns`.
+- Tell an error that a method or the guard returns from data by its type. An
+  object with the fields of an error is a result and is checked by `returns`.
+  The class of an error can have any name.
+- Name the first ten mismatches in the answer to wrong arguments and the
+  number of the others.
+- Free the queues and client counts of a service once no call uses them.
+  Units registered and removed again left their queues in memory.
 - Breaking: refuse to start when a file of `schemas`, `lib`, `db`, `bus` or
   `domain` fails to load or its `start` hook is not an async function. The
-  application started without them before. All broken files are reported at
-  once. A broken file in `api` still leaves the rest of the application
-  working.
+  application started without them before, and so without a guard that such
+  a file would have set. All broken files are reported at once. A broken
+  file in `api` still leaves the rest of the application working.
 - Replace all methods of a changed API file in one step. Methods that the
   new version does not have are gone, methods of other files stay, and a
   broken version leaves the last valid one. Overlapping reads of a file and
   reads that end after its deletion no longer bring old code back.
 - Do not fall back to an older version of an API unit while a file of the
-  newer one is broken. Report unknown plugins and empty API files as errors.
+  newer one is broken. Report unknown plugins, empty API files and wrong
+  values of `timeout` and `queue` in API files as errors.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
+- Answer an exception thrown by a method, its `validate` or a registered
+  service with 500 and the status text unless it has a numeric code. The
+  message and stack stay in the server log. Returned errors, timeouts and
+  `EPROTECTION` keep their text. Arguments that do not match `parameters`
+  are answered 400, and a result that does not match `returns` gets 500.
+  To show a thrown message to the client, give the error a numeric code or
+  return it.
+- Breaking: `client` limits of `services.js` count calls per visitor across
+  HTTP requests and WebSocket connections. `application.setLimitKey(fn)`
+  can name the visitor, for example by account. The default is the IPv4
+  address or IPv6 `/64` of `context.client.source`. IPv4-mapped addresses
+  count as IPv4. If the key function throws, the call gets 503.
+  The section's `client` also covers API files and discovery.
+- Add `application.setGuard((context, { unit, method }, args) => error)`,
+  one check of the application for every call of a client, after
+  admission and before the arguments are checked. A returned error is the
+  answer, nothing lets the call run.
 - Breaking: remove the settings that nothing read: `sid`, `regenerate`,
   `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
   `cache.js` and the section `scale.js`, which is now ignored. A config
@@ -24,8 +58,21 @@
 - Use the highest API version with methods for unversioned calls,
   discovery and internal names as watched files disappear and return.
   Remove empty versions, signatures and units.
-- Validate server groups, queues and cache settings using MetaSchema. Check
-  provider availability and repeated ports before startup.
+- Add `application.register(unit, methods, { access })` and return a
+  cleanup function. Registered services and file methods share discovery,
+  execution, cancellation and shutdown. Explicit system methods take priority
+  over built-in discovery.
+- Validate server groups, queues, services and cache settings using
+  MetaSchema. Check provider availability, owner uniqueness and cross-section
+  limits before startup.
+- Add `application.worker.server` and `application.worker.owner`. A single
+  application thread can own storage.
+- Add optional `config/services.js`. Check per-client limits before admission,
+  then acquire method, unit and application slots in that order. Return 429
+  on client overflow. Cancel queued calls immediately. A 408 aborts
+  `context.signal` and the handler keeps its slots until it settles.
+- Reject new and queued calls on shutdown. Give active handlers a grace
+  period, abort remaining work and wait for cleanup before stopping storage.
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`
@@ -37,6 +84,8 @@
 - Pool workers no longer load `static` and `cert`
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
+- Apply `timeouts.request` of a server group to its API and service methods,
+  which used only the value from `network.js`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

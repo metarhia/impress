@@ -1,5 +1,9 @@
 import { EventEmitter } from 'node:events';
 
+import type { Context, ServerHandler } from 'metacom';
+import type { Access, CallTarget } from './procedure';
+
+export type { Context, Client } from 'metacom';
 export * from './procedure';
 
 export interface Task {
@@ -55,28 +59,43 @@ export interface Listener {
   (...args: Array<unknown>): void;
 }
 
-export interface Context {
-  client: Client;
-  token?: string;
-  session?: object;
+export type ServiceMethod = ServerHandler;
+
+export interface ServiceOptions {
+  access?: Access;
 }
 
-export interface Client {
-  ip: string;
-  session?: object;
-  emit(name: string, data: object): void;
-}
+// A non-empty key is used as given. Otherwise calls count by IPv4 address
+// (including IPv4-mapped IPv6) or by IPv6 /64
+export type LimitKey = (context: Context) => string | undefined;
+
+// Decides whether a call of a client may run: nothing lets it run, an error
+// is its answer. Runs after admission, before the arguments are checked
+export type Guard = (
+  context: Context,
+  target: CallTarget,
+  args: unknown,
+) => Error | null | undefined | Promise<Error | null | undefined>;
 
 export interface Application extends EventEmitter {
-  worker: { id: string };
+  // server: this thread serves the application, so register works here;
+  // false on pool workers and balancers
+  worker: { id: string; owner: boolean; server: boolean };
   server: { host: string; port: number; protocol: string };
   resources: Static;
   schemas: Schemas;
   scheduler: Scheduler;
-  mode: string;
   // An unversioned unit uses its highest version with methods
   introspect: (units: Array<string>) => Promise<object>;
   invoke: (target: InvokeTarget) => Promise<unknown>;
+  register(
+    unit: string,
+    methods: Record<string, ServiceMethod>,
+    options?: ServiceOptions,
+  ): () => void;
+  setLimitKey(keyOf: LimitKey): void;
+  // One guard per application, a second call throws
+  setGuard(guard: Guard): void;
   on(event: 'loading', listener: Listener): this;
   once(event: 'loading', listener: Listener): this;
   on(event: 'loaded', listener: Listener): this;

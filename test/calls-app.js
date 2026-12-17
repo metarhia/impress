@@ -1,0 +1,157 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+
+const { Metacom } = require('metacom');
+const app = require('./helpers/app.js');
+const { toSection } = require('./helpers/section.js');
+const harness = require('./helpers/services-harness.js');
+const { call, withApp, withClient } = harness;
+
+// Text of a thrown error that must stay in the log
+const SECRET = 'Connection to /srv/storage refused';
+
+const method = (body, fields = '') =>
+  `({ access: 'public', ${fields} method: async (args) => { ${body} } });`;
+
+const ERROR_FILES = {
+  'api/err/thrown.js': method(`throw new Error('${SECRET}');`),
+  'api/err/coded.js': method(`throw new Error('No such room', { code: 404 });`),
+  'api/err/decode.js': method(`node.buffer.atob('%');`),
+  'api/err/dns.js': method(`
+    const error = new TypeError('${SECRET}');
+    throw Object.assign(error, { code: 'ETIMEOUT' });
+  `),
+  'api/err/returned.js': method(`return new Error('Returned text');`),
+  'api/err/named.js': method(
+    `class NotFound extends Error {}
+    return new NotFound('No such room', { code: 404 });`,
+    `returns: 'number',`,
+  ),
+  'api/err/typed.js': method('return args.n;', `parameters: { n: 'number' },`),
+  'api/err/result.js': method(`return 'text';`, `returns: 'number',`),
+  'api/err/slow.js': method(
+    'await metarhia.metautil.delay(300); return 1;',
+    'timeout: 50,',
+  ),
+};
+
+const readError = async (port, name, args = {}) => {
+  const reply = await call(port, name, args);
+  const { error } = JSON.parse(reply.text);
+  return { status: reply.status, ...error };
+};
+
+const logged = (running, text) =>
+  app.until(() => app.plain(running.state.output).includes(text), 3000);
+
+test('calls app - thrown errors keep their text only with a code', async () => {
+  const check = async (port, running) => {
+    const thrown = await readError(port, 'err/thrown');
+    const hidden = { message: 'Internal Server Error', code: 500 };
+    assert.deepStrictEqual(thrown, { status: 500, ...hidden });
+    assert.ok(await logged(running, SECRET), running.state.output);
+    const coded = await readError(port, 'err/coded');
+    assert.deepStrictEqual(coded, {
+      status: 404,
+      message: 'No such room',
+      code: 404,
+    });
+    const decode = await readError(port, 'err/decode');
+    assert.deepStrictEqual(decode, { status: 500, ...hidden });
+    assert.ok(await logged(running, 'InvalidCharacterError'));
+    const dns = await readError(port, 'err/dns');
+    assert.deepStrictEqual(dns, { status: 500, ...hidden });
+    const returned = await readError(port, 'err/returned');
+    assert.strictEqual(returned.status, 500);
+    assert.strictEqual(returned.message, 'Returned text');
+    const named = await readError(port, 'err/named');
+    assert.deepStrictEqual(named, coded);
+    const typed = await readError(port, 'err/typed', { n: 'x' });
+    assert.strictEqual(typed.status, 400);
+    assert.match(typed.message, /^Invalid parameters type/);
+    const result = await readError(port, 'err/result');
+    assert.deepStrictEqual(result, { status: 500, ...hidden });
+    assert.ok(await logged(running, 'Invalid result type'));
+    const slow = await readError(port, 'err/slow');
+    assert.strictEqual(slow.status, 408);
+    assert.strictEqual(slow.message, 'Timeout of 50ms reached');
+    const url = `ws://127.0.0.1:${port}/api`;
+    await withClient(Metacom.connect(url), async (metacom) => {
+      await metacom.load('err');
+      await assert.rejects(metacom.api.err.thrown(), hidden);
+      const coded = { message: 'No such room', code: 404 };
+      await assert.rejects(metacom.api.err.coded(), coded);
+    });
+  };
+  await withApp(check, {}, undefined, ERROR_FILES);
+});
+
+const GUARD = `async () => {
+  application.setGuard(async (context, { unit, method }) => {
+    if (unit !== 'guarded') return null;
+    if (method === 'denied') {
+      return new Error('Account is blocked', { code: 403 });
+    }
+    if (method === 'named') {
+      class Denied extends Error {}
+      return new Denied('Account is blocked', { code: 403 });
+    }
+    if (method === 'thrown') throw new Error('${SECRET}');
+    if (method === 'other') return 'no';
+    return null;
+  });
+};`;
+
+const GUARD_FILES = {
+  'lib/guard/start.js': GUARD,
+  'api/guarded/denied.js': method(`return 'ran';`),
+  'api/guarded/named.js': method(`return 'ran';`),
+  'api/guarded/thrown.js': method(`return 'ran';`),
+  'api/guarded/other.js': method(`return 'ran';`),
+  'api/guarded/open.js': method(`return 'ran';`),
+};
+
+test('calls app - the guard answers before the method', async () => {
+  const check = async (port, running) => {
+    const denied = await readError(port, 'guarded/denied');
+    assert.deepStrictEqual(denied, {
+      status: 403,
+      message: 'Account is blocked',
+      code: 403,
+    });
+    const named = await readError(port, 'guarded/named');
+    assert.deepStrictEqual(named, denied);
+    const hidden = { status: 500, message: 'Internal Server Error' };
+    const thrown = await readError(port, 'guarded/thrown');
+    assert.deepStrictEqual(thrown, { ...hidden, code: 500 });
+    assert.ok(await logged(running, SECRET), running.state.output);
+    const other = await readError(port, 'guarded/other');
+    assert.deepStrictEqual(other, { ...hidden, code: 500 });
+    const open = await call(port, 'guarded/open');
+    assert.strictEqual(JSON.parse(open.text).result, 'ran');
+  };
+  await withApp(check, {}, undefined, GUARD_FILES);
+});
+
+test('calls app - a failing limit key refuses the call with 503', async () => {
+  const limits = { 'services.js': toSection({ client: 4 }) };
+  const files = {
+    'lib/keys/start.js': `async () => {
+      application.setLimitKey(() => {
+        throw new Error('${SECRET}');
+      });
+    };`,
+  };
+  const check = async (port, running) => {
+    const refused = await readError(port, 'svc/echo', { text: 'a' });
+    assert.deepStrictEqual(refused, {
+      status: 503,
+      message: 'Service Unavailable',
+      code: 503,
+    });
+    assert.ok(await logged(running, SECRET), running.state.output);
+  };
+  await withApp(check, limits, undefined, files);
+});

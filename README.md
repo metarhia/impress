@@ -55,6 +55,10 @@ const main = async () => {
 main().catch(console.error);
 ```
 
+Use API files for methods with declarative parameters and return values.
+Use [registered services](#services) to expose an existing library or a
+handler that closes over state created at startup.
+
 The directory `api/math` is version 1 and `api/math.2` is version 2.
 Unversioned calls, discovery and the internal methods of `api.math` use
 the highest version that has methods. Removing its last method brings
@@ -64,10 +68,11 @@ version available again.
 ## Broken files
 
 Files in `schemas`, `lib`, `db`, `bus` and `domain` are code that the whole
-application shares, such as the code that opens the storage. A file that
-fails to load there stops the start with code 1 before any start hook runs.
-So does a `start` hook that is not an async function or that fails. Impress
-still loads the other files first and reports every broken one.
+application shares. One of them can install the guard or open the storage,
+so a file that fails to load there stops the start with code 1 before any
+start hook runs. So does a `start` hook that is not an async function or
+that fails. Impress still loads the other files first and reports every
+broken one. An application without a guard starts as usual.
 
 A broken file in `api` only makes its own methods unavailable. They answer
 404, and an unversioned call does not fall back to an older version of the
@@ -80,6 +85,39 @@ version stays. A new version of an API file takes its old methods away in
 the same step, including those it no longer has. Start hooks do not run
 again after a change.
 
+## Errors
+
+A method reports an expected failure by returning an error or a
+`DomainError`, or by throwing an `Error` with a numeric code. The client
+gets its message and code. Any other exception thrown by a method, its
+`validate` or a registered service is answered with code 500 and the text
+`Internal Server Error`. Its message and stack go to the server log. That
+includes exceptions with a code of their own that are not made with the
+`Error` of the application (the one of Metautil), such as a `DOMException`, a
+timeout of `node:dns`, an error of a database driver, or one that
+`application.invoke` or another server has answered. Catch such an error and
+return or throw your own to tell the client about it.
+
+A method can go on after its caller got 408, and a browser may send an HTTP
+request again that was answered with this status. For work that must not be
+done twice, take a key from the client and keep it with the result.
+
+```js
+({
+  access: 'public',
+  method: async ({ id }) => {
+    const account = await domain.accounts.find(id);
+    if (!account) return new Error('No such account', { code: 404 });
+    if (account.locked) throw new Error('Account is locked', { code: 403 });
+    return account.profile;
+  },
+});
+```
+
+Arguments that do not match `parameters` are answered with code 400 and
+the first ten mismatches. A result that does not match `returns` is a fault
+of the server and is answered 500. A timeout keeps 408 and its message.
+
 ## Configuration
 
 Put application settings in `application/config`. The required sections are
@@ -87,8 +125,9 @@ Put application settings in `application/config`. The required sections are
 `sessions.js`. See [sample settings](test/config). MetaSchema checks
 each section before workers start. Omit optional fields or set them to
 `undefined`. An explicit `null` or an unknown field fails validation with
-its full path, such as `server.api.ports`. Impress also checks repeated
-ports, available protocols and limits shared between sections.
+its full path, such as `services.units.chat.methods.send.timeout`. Impress
+also checks port ownership, available protocols and limits shared between
+sections.
 
 For an HTTP and WebSocket server, add `application/config/server.js`.
 
@@ -104,10 +143,145 @@ listening on both ports. Metacom handles `http/1.1` and `h2`. Dependencies
 advertise other protocols through `metarhia.protocols` in their package
 manifests. A group can override the network defaults, balance another
 group or redirect to HTTPS.
+`timeouts.request` of the group limits the execution of its methods. A
+method that runs out of time is answered with 408.
+
+Set `owner: true` on one application group with a single thread if it should
+own a storage root. Guard storage startup with `application.worker.owner`.
+Calls to a service registered only there return 404 on other threads.
+Impress waits for the old owner to exit before starting a replacement.
+The application must route requests to that thread and ensure that no other
+process opens the same directory.
 
 Optional `cache.js` controls the static file cache. `maxFileSize` limits the
 size of a single cached file. Larger files in `static` are read from the disk
 for each request. The static reader has no aggregate memory cap.
+
+## Services
+
+For example, `application/lib/counter/start.js` can expose a counter local to
+one server thread.
+
+```js
+async () => {
+  if (!application.worker.server) return;
+  let count = 0;
+  application.register('counter', {
+    next: async () => ++count,
+    current: async () => count,
+  });
+};
+```
+
+`application.register(unit, methods, options)` exposes the listed functions
+as `method(args, context)`. Supply an object with at least one method.
+Unit and method names must be nonempty and exclude `.` and `/`. Registration
+requires a thread serving the application and ends when shutdown starts.
+
+Impress reads the handlers and options once and validates the entire group
+before installing it. If registration fails, the previous methods remain
+available. The returned function removes only registrations that still
+belong to this call. A later replacement survives.
+
+Registered methods take priority over API files of the same name. Removing
+a registration reveals the file again. The built-in `system/introspect`
+combines both sources for `client.load('unit', 'unit.2')`. An explicit
+`system/introspect` method can override discovery.
+
+Registered methods default to `access: 'public'`. Choose `access: 'session'`
+to require an application session. API files default to session access.
+
+### Limits and shutdown
+
+Optional `application/config/services.js` sets limits for registered
+services. Its `client` limits API files too, is 64 without a setting or
+without the file, and `0` switches it off. Durations are in milliseconds.
+
+```js
+({
+  timeout: 5000,
+  grace: 2500,
+  queue: { concurrency: 100, size: 1000, timeout: 3000 },
+  client: 64,
+  units: {
+    globalstorage: {
+      client: 32,
+      methods: {
+        readRanges: {
+          timeout: 0,
+          client: 8,
+          queue: { concurrency: 16, size: 64, timeout: 3000 },
+        },
+      },
+    },
+  },
+});
+```
+
+1. Each configured `client` limit counts queued and running calls of one
+   visitor. All three scopes apply together. Exceeding any limit returns
+   429 before admission. The section's `client` also covers API files and
+   discovery. By default Impress counts calls by IPv4 address or IPv6
+   `/64` network, using `context.client.source`. Visitors behind one proxy
+   share one count. IPv4-mapped IPv6 addresses share the count of the IPv4
+   address.
+   The application can name another key, such as a signed-in account.
+
+   ```js
+   application.setLimitKey((context) => accounts.get(context.client));
+   ```
+
+   The function runs before admission for every call that a limit covers.
+   Impress uses a non-empty string as given. Return `undefined` or `''` for
+   the default. Keys and addresses share one space, so prefix account IDs
+   if they can look like an address or subnet. An exception in the function
+   refuses the call with 503 and the status text, and its stack goes to the
+   server log.
+
+   An application can also decide whether a call may run at all, such as
+   by the state of the account, in one place for every method:
+
+   ```js
+   application.setGuard(async (context, { unit }) => {
+     if (unit === 'auth') return null;
+     const blocked = await isBlocked(context);
+     return blocked ? new Error('Account is blocked', { code: 403 }) : null;
+   });
+   ```
+
+   The guard runs for every call of a client: API files, plugins,
+   registered services and the built-in `system/introspect`. It runs after
+   admission and within the timeout, before the arguments are checked and
+   before `validate`. `unit` has no version. Returning nothing lets the call
+   run. A returned error is the answer with its text and code. A thrown one
+   is answered like a thrown error of a method. Calls between threads, from
+   `application.invoke` or the scheduler, do not pass it. Only one guard can
+   be set.
+
+2. Acquire the method queue, then the unit queue, then the application
+   queue. A busy method leaves shared capacity available to other methods.
+   A unit queue replaces the section's default unit queue. A method queue
+   adds a separate limit. `size` bounds waiting calls and `queue.timeout`
+   bounds each wait. Zero means fail immediately if all slots are busy.
+3. The execution timer starts after admission. The first defined timeout
+   wins in this order — method, unit, services, `timeouts.request` of the
+   server group, `network.timeouts.request`. An API file sets its own
+   with `timeout`, and its own queue with `queue`. A value that no timer or
+   queue can use makes the file broken.
+   A service timeout of zero disables the timer and requires a configured
+   queue at that scope or above it.
+4. Cancellation, disconnect, timeout and shutdown reach `context.signal`.
+   A queued cancellation immediately frees its place. A timeout aborts the
+   signal with `ETIMEOUT` and returns 408. Running handlers retain their
+   queue slots and client counts until they settle. Pass the signal to
+   cancellable operations and finish any pending cleanup before returning.
+
+Shutdown rejects new and queued calls with 503. Active handlers get `grace`
+milliseconds to finish, then receive an abort with code 503. The default
+grace is half of `lifecycle.stop` rounded down and must be shorter than
+that outer deadline. Impress waits for handlers before stopping domain
+modules, storage and libraries. A handler that ignores its signal can delay
+shutdown until the main process forces exit.
 
 ## Threads
 

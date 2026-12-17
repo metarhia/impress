@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const { createContext } = require('metavm');
 const { Config } = require('metaconfiguration');
 
-const { collectConfigErrors } = require('../lib/config.js');
+const { collectConfigErrors, planThreads } = require('../lib/config.js');
 
 const context = createContext({ process });
 const fixture = new Config('./test/config', { context });
@@ -56,6 +56,7 @@ test('config/server.js - validate nested groups and port lists', async () => {
     { cors: { origin: 3 } },
     { queue: { concurrency: 1 } },
     { timeouts: { bind: -1, request: 0 } },
+    { owner: 'true' },
     { typo: 'yes' },
     { redirect: 'http' },
   ]) {
@@ -163,6 +164,8 @@ test('config/server.js - domains on an unnamed protocol fails', async () => {
   assert.ok(text.includes('application/config/server.js'), text);
 });
 
+const QUEUE = { concurrency: 4, size: 8, timeout: 100 };
+
 const sectionMessages = async (section, value) => {
   const config = await loadConfig();
   return collectConfigErrors({ ...config, [section]: value });
@@ -185,6 +188,198 @@ const testSection = (section, valid, invalid, prefix = '') => {
     });
   }
 };
+
+const SERVICES_VALID = [
+  ['absent', undefined],
+  [
+    'client at every level',
+    {
+      client: 4,
+      units: { a: { client: 2, methods: { m: { client: 1 } } } },
+    },
+  ],
+  ['client at the largest value', { client: 2147483647 }],
+  ['client switched off', { client: 0 }],
+  ['empty', {}],
+  ['empty method dictionary', { units: { chat: { methods: {} } } }],
+  ['explicit undefined timeout', { timeout: undefined }],
+  [
+    'maximum timeout with zero queue timeout',
+    {
+      timeout: 2147483647,
+      queue: { ...QUEUE, timeout: 0 },
+    },
+  ],
+  ['timeout and grace', { timeout: 100, grace: 1000 }],
+  ['section timeout 0 with a queue', { timeout: 0, queue: QUEUE }],
+  [
+    'unit timeout 0 with a section queue',
+    {
+      queue: QUEUE,
+      units: { a: { timeout: 0 } },
+    },
+  ],
+  [
+    'unit timeout 0 with its own queue',
+    {
+      units: { a: { timeout: 0, queue: QUEUE } },
+    },
+  ],
+  [
+    'method timeout 0 with its own queue',
+    {
+      units: { a: { methods: { m: { timeout: 0, queue: QUEUE } } } },
+    },
+  ],
+  [
+    'method timeout 0 with the unit queue',
+    {
+      units: { a: { queue: QUEUE, methods: { m: { timeout: 0 } } } },
+    },
+  ],
+];
+
+const SERVICES_INVALID = [
+  [
+    'array instead of method dictionary',
+    { units: { a: { methods: [] } } },
+    'units.a.methods',
+  ],
+  ['array instead of unit', { units: { a: [] } }, 'units.a'],
+  ['date instead of unit', { units: { a: new Date(0) } }, 'services.units.a'],
+  ['map instead of units', { units: new Map() }, 'services.units'],
+  ['array instead of queue', { queue: [] }, 'services.queue'],
+  ['empty array instead of units', { units: [] }, 'units'],
+  ['null timeout', { timeout: null }, 'services.timeout'],
+  ['unknown key', { timout: 1 }, 'Field "services.timout" is not expected'],
+  ['negative timeout', { timeout: -1 }, 'timeout'],
+  ['fractional grace', { grace: 1.5 }, 'grace'],
+  [
+    'null method timeout',
+    { units: { chat: { methods: { send: { timeout: null } } } } },
+    'services.units.chat.methods.send.timeout',
+  ],
+  [
+    'method timer overflow',
+    { units: { chat: { methods: { send: { timeout: 2 ** 31 } } } } },
+    'services.units.chat.methods.send.timeout',
+  ],
+  [
+    'queue timer overflow',
+    { queue: { ...QUEUE, timeout: 2 ** 31 } },
+    'services.queue.timeout',
+  ],
+  ['text timeout', { timeout: 'x' }, 'timeout'],
+  ['grace at lifecycle.stop', { grace: 5000 }, 'services.grace must be less'],
+  [
+    'grace above lifecycle.stop',
+    { grace: 9000 },
+    'services.grace must be less',
+  ],
+  ['partial queue', { queue: { concurrency: 1 } }, 'queue.size'],
+  ['zero concurrency', { queue: { ...QUEUE, concurrency: 0 } }, 'concurrency'],
+  ['negative queue size', { queue: { ...QUEUE, size: -1 } }, 'queue.size'],
+  [
+    'queue key typo',
+    { queue: { ...QUEUE, extra: 1 } },
+    'Field "services.queue.extra" is not expected',
+  ],
+  ['section timeout 0', { timeout: 0 }, 'services.timeout 0 needs a queue'],
+  [
+    'unit timeout 0',
+    { units: { a: { timeout: 0 } } },
+    'services.units.a.timeout 0 needs a queue',
+  ],
+  [
+    'unit timeout 0, queue only on a method',
+    { units: { a: { timeout: 0, methods: { m: { queue: QUEUE } } } } },
+    'services.units.a.timeout 0 needs a queue',
+  ],
+  [
+    'method timeout 0',
+    { units: { a: { methods: { m: { timeout: 0 } } } } },
+    'services.units.a.methods.m.timeout 0 needs a queue',
+  ],
+  [
+    'unit key typo',
+    { units: { a: { method: {} } } },
+    'Field "services.units.a.method" is not expected',
+  ],
+  [
+    'method key typo',
+    { units: { a: { methods: { m: { queues: QUEUE } } } } },
+    'Field "services.units.a.methods.m.queues" is not expected',
+  ],
+  ...['constructor', 'toString', '__proto__'].map((key) => [
+    `undeclared method field ${key}`,
+    { units: { chat: { methods: { send: { [key]: 1 } } } } },
+    `Field "services.units.chat.methods.send.${key}" is not expected`,
+  ]),
+  ['units of the wrong type', { units: 5 }, 'units'],
+  ['negative client', { client: -1 }, 'services.client'],
+  ['fractional client', { client: 1.5 }, 'services.client'],
+  ['client above the bound', { client: 2 ** 31 }, 'services.client'],
+  ['null client', { client: null }, 'services.client'],
+  ['text client', { client: '2' }, 'client'],
+  ['unit client', { units: { a: { client: 0 } } }, 'units.a.client'],
+  [
+    'method client',
+    { units: { a: { methods: { m: { client: null } } } } },
+    'units.a.methods.m.client',
+  ],
+  ['null section', null, 'services'],
+  ['number section', 5, 'services'],
+  ['array section', [], 'services'],
+  ['function section', () => 0, 'services'],
+  ['null queue', { queue: null }, 'services.queue'],
+  ['null units', { units: null }, 'units'],
+  ['null unit', { units: { a: null } }, 'units.a'],
+  ['null unit queue', { units: { a: { queue: null } } }, 'units.a.queue'],
+  ['null methods', { units: { a: { methods: null } } }, 'units.a.methods'],
+  [
+    'null method',
+    { units: { a: { methods: { m: null } } } },
+    'units.a.methods.m',
+  ],
+  [
+    'null method queue',
+    { units: { a: { methods: { m: { queue: null } } } } },
+    'units.a.methods.m.queue',
+  ],
+  [
+    'null queue does not bound timeout 0',
+    { timeout: 0, queue: null },
+    'services.queue',
+  ],
+  [
+    'null unit queue does not bound timeout 0',
+    { queue: QUEUE, units: { a: { timeout: 0, queue: null } } },
+    'units.a.queue',
+  ],
+  [
+    'unit name with a dot',
+    { units: { 'a.1': { timeout: 1 } } },
+    'invalid name "a.1"',
+  ],
+  [
+    'unit name with a slash',
+    { units: { 'a/b': { timeout: 1 } } },
+    'invalid name "a/b"',
+  ],
+  ['empty unit name', { units: { '': { timeout: 1 } } }, 'invalid name ""'],
+  [
+    'method name with a dot',
+    { units: { a: { methods: { 'm.n': { timeout: 1 } } } } },
+    'invalid name "m.n"',
+  ],
+  [
+    'method name with a slash',
+    { units: { a: { methods: { 'm/n': { timeout: 1 } } } } },
+    'Field "services.units.a.methods.m/n" invalid name "m/n"',
+  ],
+];
+
+testSection('services', SERVICES_VALID, SERVICES_INVALID);
 
 const HEX = '0123456789abcdef';
 const SESSIONS = { characters: HEX, secret: 'secret', length: 64, expire: 0 };
@@ -222,6 +417,87 @@ testSection(
     ['a timeout without margin', { pool: 1, wait: 0, timeout: MAX_MS }],
   ].map((item) => [...item, TOGETHER]),
 );
+
+const HTTP = ['http/1.1'];
+const NETWORK_PLAN = {
+  nagle: true,
+  timeouts: { bind: 1, request: 1 },
+  queue: { concurrency: 1, size: 1, timeout: 1 },
+};
+
+const OWNER_VALID = [
+  ['one thread', { api: { ports: [8001], protocols: HTTP, owner: true } }],
+  [
+    'one entry of several ports',
+    { api: { ports: [[8001, 8002]], protocols: HTTP, owner: true } },
+  ],
+  [
+    'false on several threads',
+    { api: { ports: [8001, 8002], protocols: HTTP, owner: false } },
+  ],
+  [
+    'one owner beside other groups',
+    {
+      api: { ports: [8001], protocols: HTTP, owner: true },
+      spare: { ports: [8002, 8003], protocols: HTTP },
+    },
+  ],
+];
+
+const OWNER_INVALID = [
+  [
+    'two owner groups',
+    {
+      api: { ports: [8001], protocols: HTTP, owner: true },
+      spare: { ports: [8002], protocols: HTTP, owner: true },
+    },
+    'Only one group can be the owner, found "api" and "spare"',
+  ],
+  [
+    'two threads',
+    { api: { ports: [8001, 8002], protocols: HTTP, owner: true } },
+    'owner needs exactly one ports entry, which is one thread in group "api"',
+  ],
+  [
+    'not boolean',
+    { api: { ports: [8001], protocols: HTTP, owner: 1 } },
+    'server.api.owner',
+  ],
+  [
+    'a balancer',
+    {
+      edge: { ports: [8000], protocols: HTTP, balance: 'api', owner: true },
+      api: { ports: [8001], protocols: HTTP },
+    },
+    'owner cannot be combined with balance or redirect in group "edge"',
+  ],
+  [
+    'a redirect',
+    {
+      edge: { ports: [8000], protocols: HTTP, redirect: 'https', owner: true },
+    },
+    'owner cannot be combined with balance or redirect in group "edge"',
+  ],
+  [
+    'a group without an application',
+    {
+      api: { ports: [8001], protocols: HTTP, application: false, owner: true },
+    },
+    'owner requires an application group in group "api"',
+  ],
+];
+
+testSection('server', OWNER_VALID, OWNER_INVALID, 'owner: ');
+
+test('config/server.js - planned threads carry owner', () => {
+  const server = {
+    api: { ports: [8001], protocols: HTTP, owner: true },
+    spare: { ports: [8002, 8003], protocols: HTTP },
+  };
+  const threads = planThreads(server, NETWORK_PLAN);
+  const owners = threads.map((thread) => thread.owner);
+  assert.deepStrictEqual(owners, [true, false, false]);
+});
 
 test('config files - removed settings fail, scale.js is ignored', async () => {
   const config = await loadConfig();

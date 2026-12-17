@@ -20,6 +20,7 @@ export interface ServerGroup {
   tls?: boolean;
   domains?: Array<string>;
   application?: boolean;
+  owner?: boolean;
   balance?: string;
   redirect?: string;
   nagle?: boolean;
@@ -38,6 +39,7 @@ export interface NetworkConfig {
   nagle: boolean;
   timeouts: {
     bind: number;
+    // Default execution limit of API and service methods, 408 after it
     request: number;
   };
   queue: {
@@ -45,6 +47,24 @@ export interface NetworkConfig {
     size: number;
     timeout: number;
   };
+}
+
+export interface ServiceLimits {
+  timeout?: number;
+  // Calls in flight per key named by application.setLimitKey, IPv4 address
+  // or IPv6 /64. The section's value also covers API files, it is 64 by
+  // default and 0 switches it off
+  client?: number;
+  queue?: NetworkConfig['queue'];
+}
+
+export interface UnitLimits extends ServiceLimits {
+  methods?: { [name: string]: ServiceLimits };
+}
+
+export interface ServicesConfig extends ServiceLimits {
+  grace?: number;
+  units?: { [name: string]: UnitLimits };
 }
 
 export interface LifecycleConfig {

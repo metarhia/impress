@@ -11,4 +11,5 @@ module.exports = {
   scheduler: Schema.from(require('./scheduler.js')),
   workers: Schema.from(require('./workers.js')),
   sessions: Schema.from(require('./sessions.js')),
+  services: Schema.from(require('./services.js')),
 };

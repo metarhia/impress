@@ -24,6 +24,7 @@ const group = {
   'tls?': flag,
   'domains?': { array: 'string', nullable: false },
   'application?': flag,
+  'owner?': flag,
   'balance?': { type: 'string', length: [1], nullable: false },
   'redirect?': { enum: ['https'], nullable: false },
   'nagle?': flag,
