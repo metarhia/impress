@@ -80,11 +80,13 @@ const writeApp = async (files, pkg = {}) => {
 
 const removeApp = (dir) => fsp.rm(dir, { recursive: true, force: true });
 
-const spawnApp = (dir, mode = 'prod') => {
+// flags: options of Node.js, the threads inherit them
+const spawnApp = (dir, mode = 'prod', flags = []) => {
   const env = { ...process.env, MODE: mode, NODE_TEST_CONTEXT: undefined };
   const stdio = ['ignore', 'pipe', 'pipe'];
   if (WIN) stdio.push('ipc');
-  const child = spawn(process.execPath, [IMPRESS], { cwd: dir, env, stdio });
+  const args = [...flags, IMPRESS];
+  const child = spawn(process.execPath, args, { cwd: dir, env, stdio });
   const state = { output: '', exit: null, exited: null };
   const onData = (chunk) => {
     state.output += chunk.toString();

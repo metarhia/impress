@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const app = require('./helpers/app.js');
 const { readFixture, toSection } = require('./helpers/section.js');
@@ -13,6 +14,11 @@ const IMPRESS = path.join(ROOT, 'impress.js');
 const FIXTURE = readFixture('links/fixture.js');
 const LINKS_TEST = readFixture('links/links-case.js');
 const FAILING_TEST = readFixture('links/failing-case.js');
+const NESTED_TEST = readFixture('links/nested-case.js');
+const LATE_TEST = readFixture('links/late-case.js');
+const CONSOLE_TEST = readFixture('links/console-case.js');
+const HANG_TEST = readFixture('links/hang-case.js');
+const SLOW_REPORTER = path.join(__dirname, 'fixtures/links/slow-reporter.js');
 const RUN_LIMIT_MS = 60000;
 
 const LOG = { ...app.LOG, toStdout: [...app.LOG.toStdout, 'debug'] };
@@ -31,10 +37,10 @@ const writeApp = async (lib) => {
 
 const countOf = (text, part) => text.split(part).length - 1;
 
-const runTests = async (lib) => {
+const runTests = async (lib, flags) => {
   const dir = await writeApp(lib);
   try {
-    const running = app.spawnApp(dir, 'test');
+    const running = app.spawnApp(dir, 'test', flags);
     const code = await app.exited(running, RUN_LIMIT_MS);
     return { code, output: app.plain(running.state.output) };
   } finally {
@@ -53,6 +59,62 @@ test('thread links - failed app tests exit with code 1', async () => {
   const { code, output } = await runTests(lib);
   assert.ok(output.includes('Passed 0, Failed: 1'), output);
   assert.strictEqual(code, 1, output);
+});
+
+// A subtest that replaces the console must not hide an earlier report
+test('thread links - every failed subtest is reported', async () => {
+  const lib = { 'lib/nested.test.js': NESTED_TEST };
+  const { code, output } = await runTests(lib);
+  assert.strictEqual(code, 1, output);
+  assert.ok(output.includes('Passed 1, Failed: 4'), output);
+  const expected = [
+    'Failed: nested > first > deep (',
+    'TypeError: Cannot read properties of undefined',
+    '(/lib/nested.test.js:7:22)',
+    'Failed: nested > first (',
+    '1 subtest failed',
+    'Failed: nested > with a cause (',
+    'Error: Outer reason',
+    'cause: RangeError: Inner reason',
+    'Failed: nested (',
+    '2 subtests failed',
+  ];
+  for (const text of expected) assert.ok(output.includes(text), output);
+});
+
+test('thread links - an app without tests ends at once with 0', async () => {
+  const { code, output } = await runTests({});
+  assert.strictEqual(code, 0, output);
+  assert.ok(output.includes('Passed 0, Failed: 0'), output);
+});
+
+// The events of a run wait for the slowest reporter
+test('thread links - a failure reported late ends with 1', async () => {
+  const flags = [
+    `--test-reporter=${pathToFileURL(SLOW_REPORTER)}`,
+    '--test-reporter-destination=stdout',
+    '--test-reporter-destination=stdout',
+  ];
+  const lib = { 'lib/late.test.js': LATE_TEST };
+  const { code, output } = await runTests(lib, flags);
+  assert.strictEqual(code, 1, output);
+  assert.ok(output.includes('Failed: reported late ('), output);
+  assert.ok(output.includes('Passed 20, Failed: 1'), output);
+});
+
+test('thread links - a console never given back hides nothing', async () => {
+  const failed = await runTests({ 'lib/console.test.js': CONSOLE_TEST });
+  assert.strictEqual(failed.code, 1, failed.output);
+  assert.ok(failed.output.includes('Failed: keeps the console ('));
+  assert.ok(failed.output.includes('Passed 0, Failed: 1'), failed.output);
+  const lifecycle = { start: 30000, stop: 5000, watch: 1000, test: 1000 };
+  const lib = {
+    'lib/hang.test.js': HANG_TEST,
+    'config/lifecycle.js': toSection(lifecycle),
+  };
+  const hung = await runTests(lib);
+  assert.strictEqual(hung.code, 1, hung.output);
+  assert.ok(hung.output.includes('Test execution timed out'), hung.output);
 });
 
 test('thread links - SIGTERM stops every thread over its link', async () => {
