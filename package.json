@@ -70,7 +70,7 @@
     "metacom": "git+https://github.com/metarhia/metacom.git#xxii-unified",
     "metaconfiguration": "^3.0.3",
     "metalog": "^3.1.18",
-    "metaschema": "git+https://github.com/metarhia/metaschema.git#123b84fc23622ee6a113a6adbfb43172b8907c37",
+    "metaschema": "git+https://github.com/metarhia/metaschema.git#master",
     "metautil": "^5.5.2",
     "metavm": "^1.4.5",
     "metawatch": "^2.0.0"
