@@ -53,7 +53,8 @@ const reservePort = () =>
 
 // files: by their path in the app, config holds defaults for the rest
 const writeApp = async (files, pkg = {}) => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-test-'));
+  const temp = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-test-'));
+  const dir = await fsp.realpath(temp);
   await fsp.mkdir(path.join(dir, 'config'));
   for (const name of SHARED) {
     const file = `${name}.js`;

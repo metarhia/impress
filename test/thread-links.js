@@ -70,10 +70,11 @@ test('thread links - every failed subtest is reported', async () => {
   const { code, output } = await runTests(lib);
   assert.strictEqual(code, 1, output);
   assert.ok(output.includes('Passed 1, Failed: 4'), output);
+  const file = path.join(path.sep, 'lib', 'nested.test.js');
   const expected = [
     'Failed: nested > first > deep (',
     'TypeError: Cannot read properties of undefined',
-    '(/lib/nested.test.js:7:22)',
+    `(${file}:7:22)`,
     'Failed: nested > first (',
     '1 subtest failed',
     'Failed: nested > with a cause (',

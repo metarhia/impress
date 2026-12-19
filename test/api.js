@@ -79,9 +79,11 @@ test('deleting a unit file or directory removes its methods', async () => {
   const api = new Api('api', app);
   const scripts = {
     'calc.js': () => ({ mul: ({ a, b }) => a * b, div: ({ a, b }) => a / b }),
-    'math/add.js': () => ({ method: ({ a, b }) => a + b }),
-    'math/sub.js': () => ({ method: ({ a, b }) => a - b }),
-    'math.2/add.js': () => ({ method: ({ a, b }) => a + b + 0 }),
+    [path.join('math', 'add.js')]: () => ({ method: ({ a, b }) => a + b }),
+    [path.join('math', 'sub.js')]: () => ({ method: ({ a, b }) => a - b }),
+    [path.join('math.2', 'add.js')]: () => ({
+      method: ({ a, b }) => a + b + 0,
+    }),
   };
   api.createScript = async (file) => scripts[api.relative(file)];
   for (const name of Object.keys(scripts)) {

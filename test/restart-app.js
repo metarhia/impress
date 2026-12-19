@@ -318,10 +318,9 @@ const writeDueTask = async (dir) => {
   const now = new Date();
   const every = `${now.getUTCHours()}:${now.getUTCMinutes()}`;
   const id = `${nowDate()}-id-0`;
-  const location = await fsp.realpath(dir);
   const args = { name: 'due' };
   const run = 'lib.tasks.mark';
-  const task = { id, app: location, name: 'due', every, args, run };
+  const task = { id, app: dir, name: 'due', every, args, run };
   const tasks = path.join(dir, 'tasks');
   await fsp.mkdir(tasks);
   await fsp.writeFile(path.join(tasks, `${id}.json`), JSON.stringify(task));

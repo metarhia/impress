@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const os = require('node:os');
 const path = require('node:path');
 const fsp = require('node:fs').promises;
+const { setTimeout: delay } = require('node:timers/promises');
 
 const { quiet } = require('./helpers/host.js');
 const { Planner } = require('../lib/planner.js');
@@ -203,11 +204,12 @@ const MINUTE = 60 * 1000;
 // Thursday, 17 December 2026: nextEvent counts days in UTC
 const THURSDAY = Date.UTC(2026, 11, 17);
 
-// File operations finish outside of the mocked timers
+// Give file operations real time to finish while the planner clock is mocked.
 const settle = async (check) => {
-  for (let i = 0; i < 1000; i++) {
+  const deadline = performance.now() + 5000;
+  while (performance.now() < deadline) {
     if (await check()) return true;
-    await new Promise(setImmediate);
+    await delay(5);
   }
   return false;
 };
