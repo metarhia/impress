@@ -8,7 +8,6 @@ import * as _path from 'node:path';
 import * as _url from 'node:url';
 import * as _sd from 'node:string_decoder';
 import * as _qs from 'node:querystring';
-import * as _querystring from 'node:querystring';
 import * as _assert from 'node:assert';
 import * as _stream from 'node:stream';
 import * as _streamConsumers from 'node:stream/consumers';
@@ -30,13 +29,14 @@ import * as _dgram from 'node:dgram';
 
 import {
   LogConfig,
-  ScaleConfig,
   ServerConfig,
   NetworkConfig,
   LifecycleConfig,
   SchedulerConfig,
   WorkersConfig,
   SessionsConfig,
+  ServicesConfig,
+  ProtectionConfig,
   CacheConfig,
 } from './config';
 import { Application, Context } from './core';
@@ -55,14 +55,15 @@ declare global {
 
   namespace config {
     const log: LogConfig;
-    const scale: ScaleConfig;
-    const server: ServerConfig;
+    const server: ServerConfig | undefined;
     const network: NetworkConfig;
     const lifecycle: LifecycleConfig;
     const scheduler: SchedulerConfig;
     const workers: WorkersConfig;
     const sessions: SessionsConfig;
-    const cache: CacheConfig;
+    const services: ServicesConfig | undefined;
+    const protection: ProtectionConfig | undefined;
+    const cache: CacheConfig | undefined;
   }
 
   namespace metarhia {

@@ -3,56 +3,27 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const dgram = require('node:dgram');
-const http = require('node:http');
+const https = require('node:https');
 const net = require('node:net');
 const tls = require('node:tls');
 const crypto = require('node:crypto');
 const http2 = require('node:http2');
+const { once } = require('node:events');
 const fsp = require('node:fs').promises;
-const os = require('node:os');
 const path = require('node:path');
-const { spawn, execFileSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 
+const { Connection } = require('metacom');
 const { planThreads } = require('../lib/config.js');
-const { readFixture, toSection } = require('./section.js');
-
-const impress = path.join(__dirname, '..', 'impress.js');
-const SHARED = ['scale', 'network', 'lifecycle', 'scheduler', 'sessions'];
-const WIN = process.platform === 'win32';
-
-const childStdio = () => {
-  const stdio = ['ignore', 'pipe', 'pipe'];
-  if (WIN) stdio.push('ipc');
-  return stdio;
-};
-
-const requestStop = (child, signal) => {
-  if (typeof child.send !== 'function') {
-    child.kill(signal);
-    return;
-  }
-  const sent = child.send('shutdown', (error) => {
-    if (error) child.kill(signal);
-  });
-  if (!sent) child.kill(signal);
-};
+const app = require('./helpers/app.js');
+const { readFixture, toSection } = require('./helpers/section.js');
+const { plain, until, reservePort, request } = app;
 
 const network = {
   nagle: false,
   timeouts: { bind: 2000, request: 5000 },
   queue: { concurrency: 1, size: 1, timeout: 1 },
 };
-
-const reservePort = () =>
-  new Promise((resolve, reject) => {
-    const server = http.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
 
 const serverSource = (ports) =>
   toSection({
@@ -63,96 +34,16 @@ const serverSource = (ports) =>
     },
   });
 
-const writeApp = async (dir, source, options = {}) => {
-  const configDir = path.join(dir, 'config');
-  await fsp.mkdir(configDir);
-  const dependencies = options.dependencies ?? null;
-  const pkg = { name: 'fixture', version: '1.0.0' };
-  if (dependencies) pkg.dependencies = dependencies;
-  const text = `${JSON.stringify(pkg, null, 2)}\n`;
-  await fsp.writeFile(path.join(dir, 'package.json'), text);
-  const links = options.links ?? null;
-  if (links) {
-    const modules = path.join(dir, 'node_modules');
-    await fsp.mkdir(modules);
-    const names = Object.keys(links);
-    for (let i = 0; i < names.length; i++) {
-      const name = names[i];
-      const target = links[name];
-      await fsp.symlink(target, path.join(modules, name));
-    }
+const writeApp = async (source, options = {}) => {
+  const { dependencies, links = {}, files } = options;
+  const server = { 'config/server.js': source };
+  const dir = await app.writeApp({ ...server, ...files }, { dependencies });
+  const modules = path.join(dir, 'node_modules');
+  await fsp.mkdir(modules);
+  for (const name of Object.keys(links)) {
+    await fsp.symlink(links[name], path.join(modules, name));
   }
-  await fsp.writeFile(path.join(dir, '.applications'), '.\n');
-  const from = path.join(__dirname, 'config');
-  for (let i = 0; i < SHARED.length; i++) {
-    const name = SHARED[i];
-    await fsp.copyFile(
-      path.join(from, `${name}.js`),
-      path.join(configDir, `${name}.js`),
-    );
-  }
-  const log = {
-    keepDays: 1,
-    writeInterval: 3000,
-    writeBuffer: 65536,
-    toStdout: ['error', 'warn', 'info'],
-    toFile: [],
-  };
-  const workers = { pool: 0, wait: 2000, timeout: 5000 };
-  await fsp.writeFile(path.join(configDir, 'log.js'), toSection(log));
-  await fsp.writeFile(path.join(configDir, 'workers.js'), toSection(workers));
-  await fsp.writeFile(path.join(configDir, 'server.js'), source);
-  const sections = options.sections ?? null;
-  if (!sections) return;
-  const names = Object.keys(sections);
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    const file = path.join(configDir, `${name}.js`);
-    await fsp.writeFile(file, sections[name]);
-  }
-};
-
-const ESC = String.fromCharCode(27);
-const ANSI = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');
-
-const plain = (text) => text.replace(ANSI, '');
-
-const sleep = (ms) =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
-const follow = (child) => {
-  let output = '';
-  let settled = false;
-  const onData = (chunk) => {
-    output += chunk.toString();
-  };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-  const started = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(output));
-    }, 20000);
-    const finish = (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolve();
-    };
-    const watch = () => {
-      if (output.includes('App started')) finish(null);
-    };
-    child.stdout.on('data', watch);
-    child.stderr.on('data', watch);
-    child.once('exit', (code) => {
-      finish(new Error(`exit ${code}\n${output}`));
-    });
-  });
-  return { started, text: () => output };
+  return dir;
 };
 
 const parseListens = (output) => {
@@ -173,62 +64,15 @@ const parseListens = (output) => {
 };
 
 const untilListens = async (read, count) => {
-  const startedAt = Date.now();
-  let found = [];
-  while (Date.now() - startedAt < 3000) {
-    found = parseListens(read());
-    if (found.length >= count) return found;
-    await sleep(50);
-  }
-  return found;
+  const listens = () => parseListens(read());
+  await until(() => listens().length >= count, 3000);
+  return listens();
 };
 
-const stopChild = (child) =>
-  new Promise((resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-    }, 5000);
-    child.once('close', () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    requestStop(child, 'SIGINT');
-  });
-
-const readResponse = (port, method, host, route) =>
-  new Promise((resolve, reject) => {
-    const headers = { Host: host, Connection: 'close' };
-    const options = {
-      hostname: '127.0.0.1',
-      port,
-      method,
-      path: route,
-      headers,
-      timeout: 3000,
-    };
-    const req = http.request(options, (res) => {
-      const chunks = [];
-      res.on('data', (chunk) => {
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        const body = Buffer.concat(chunks).toString();
-        const status = res.statusCode;
-        const location = res.headers.location ?? '';
-        resolve({ status, location, body });
-      });
-    });
-    req.on('error', reject);
-    req.on('timeout', () => {
-      req.destroy();
-      reject(new Error(`timeout ${port}`));
-    });
-    req.end();
-  });
+const readResponse = (port, method, host, route) => {
+  const headers = { Host: host, Connection: 'close' };
+  return request(port, { method, path: route, headers, timeout: 3000 });
+};
 
 const locationPort = (location) => {
   const scheme = location.indexOf('://');
@@ -241,38 +85,21 @@ const locationPort = (location) => {
   return Number(host.slice(colon + 1));
 };
 
-const fetchStatus = (port) =>
-  new Promise((resolve, reject) => {
-    const options = { hostname: '127.0.0.1', port, timeout: 3000 };
-    const req = http.get(options, (res) => {
-      res.resume();
-      res.on('end', () => resolve(res.statusCode));
-    });
-    req.on('error', reject);
-    req.on('timeout', () => {
-      req.destroy();
-      reject(new Error(`timeout ${port}`));
-    });
-  });
+const fetchStatus = async (port) =>
+  (await readResponse(port, 'GET', '127.0.0.1', '/')).status;
 
 const withApp = async (source, check, options = {}) => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-groups-'));
-  let child = null;
+  const dir = await writeApp(source, options);
+  let running = null;
   try {
-    await writeApp(dir, source, options);
-    const prepare = options.prepare ?? null;
-    if (prepare) await prepare(dir);
-    child = spawn(process.execPath, [impress], {
-      cwd: dir,
-      env: { ...process.env, MODE: 'prod' },
-      stdio: childStdio(),
-    });
-    const log = follow(child);
-    await log.started;
-    await check(log.text);
+    if (options.prepare) await options.prepare(dir);
+    running = app.spawnApp(dir);
+    await app.started(running, 20000);
+    const read = () => running.state.output;
+    await check(read, { ...running, dir });
   } finally {
-    if (child) await stopChild(child);
-    await fsp.rm(dir, { recursive: true, force: true });
+    if (running) await app.stopApp(running, 'SIGINT');
+    await app.removeApp(dir);
   }
 };
 
@@ -321,8 +148,25 @@ test('server groups - ports entries and balance targets', () => {
   assert.deepStrictEqual(threads[2].domains, ['api.example']);
   assert.deepStrictEqual(threads[3].domains, []);
   assert.strictEqual(threads[3].redirect, 'https');
+  assert.deepStrictEqual(threads[3].target, {
+    protocol: 'https',
+    ports: [8001],
+  });
   assert.strictEqual(threads[3].application, false);
   assert.strictEqual(threads[3].cors, null);
+});
+
+test('server groups - a redirect group never runs the tests', () => {
+  const protocols = ['http/1.1'];
+  const edge = { ports: [80], protocols, redirect: 'https', application: true };
+  const api = { ports: [8000], protocols };
+  const threads = planThreads({ edge, api }, network);
+  const runTests = threads.map((thread) => thread.runTests);
+  assert.deepStrictEqual(runTests, [false, true]);
+  assert.deepStrictEqual(threads[0].target, {
+    protocol: 'https',
+    ports: [443],
+  });
 });
 
 test('server groups - one ports array is one thread', async () => {
@@ -389,38 +233,13 @@ const groupSource = (ports, protocols) =>
     },
   });
 
-const spawnImpress = (dir) =>
-  spawn(process.execPath, [impress], {
-    cwd: dir,
-    env: { ...process.env, MODE: 'prod' },
-    stdio: childStdio(),
-  });
-
-const runToExit = (dir) =>
-  new Promise((resolve) => {
-    const child = spawnImpress(dir);
-    let output = '';
-    const onData = (chunk) => {
-      output += chunk.toString();
-    };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-    }, 20000);
-    child.once('exit', (code) => {
-      clearTimeout(timer);
-      resolve({ code, output });
-    });
-  });
-
 const rejectApp = async (source, options, includes) => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-groups-'));
+  const dir = await writeApp(source, options);
   try {
-    await writeApp(dir, source, options);
-    const result = await runToExit(dir);
-    const output = plain(result.output);
-    assert.strictEqual(result.code, 1, output);
+    const running = app.spawnApp(dir);
+    const code = await app.exited(running, 20000);
+    const output = plain(running.state.output);
+    assert.strictEqual(code, 1, output);
     assert.ok(!output.includes('App started'), output);
     for (let i = 0; i < includes.length; i++) {
       assert.ok(output.includes(includes[i]), output);
@@ -431,33 +250,22 @@ const rejectApp = async (source, options, includes) => {
       await assert.rejects(fsp.access(file));
     }
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await app.removeApp(dir);
   }
 };
 
-const stunPacket = () => {
+const stunPacket = (transaction = '0123456789ab') => {
   const packet = Buffer.alloc(20);
   packet.writeUInt16BE(0x0001, 0);
   packet.writeUInt32BE(0x2112a442, 4);
-  packet.write('0123456789ab', 8);
-  return packet;
-};
-
-const crashPacket = () => {
-  const packet = Buffer.alloc(20);
-  packet.writeUInt16BE(0x0001, 0);
-  packet.writeUInt32BE(0x2112a442, 4);
-  packet.write('crashonce!!!', 8);
+  packet.write(transaction, 8);
   return packet;
 };
 
 const pushTcp = (port, packet) =>
   new Promise((resolve) => {
     const socket = net.connect({ host: '127.0.0.1', port });
-    let settled = false;
     const finish = () => {
-      if (settled) return;
-      settled = true;
       socket.destroy();
       resolve();
     };
@@ -495,18 +303,14 @@ const readState = async (dir, index) => {
   return JSON.parse(text);
 };
 
-const waitState = async (dir, index) => {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < 3000) {
-    try {
-      const state = await readState(dir, index);
-      if (state.tcp !== '' && state.udp !== '') return state;
-    } catch {
-      // ignore
-    }
-    await sleep(50);
-  }
-  return readState(dir, index);
+// The record may be absent or half written while the provider works
+const waitRecord = async (dir, index, check, limitMs) => {
+  const probe = async () => {
+    const state = await readState(dir, index).catch(() => null);
+    return state && check(state) ? state : null;
+  };
+  const found = await until(probe, limitMs);
+  return found ?? readState(dir, index);
 };
 
 test('server groups - provider index follows thread order', () => {
@@ -573,24 +377,19 @@ test('server groups - provider receives tcp and udp', async () => {
   const first = await reservePort();
   const second = await reservePort();
   const source = groupSource([first, second], ['stun.turn']);
-  const options = linkProvider();
-  options.sections = { 'fixture-provider': PROVIDER_SECTION };
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-groups-'));
-  let child = null;
+  const files = { 'config/fixture-provider.js': PROVIDER_SECTION };
   const sockets = [];
-  try {
-    await writeApp(dir, source, options);
-    child = spawnImpress(dir);
-    const log = follow(child);
-    await log.started;
+  const check = async (read, running) => {
+    const { dir } = running;
     const packet = stunPacket();
     const expected = packet.toString('hex');
     sockets.push(await sendTcp(first, packet));
     sockets.push(await sendTcp(second, packet));
     await sendUdp(first, packet);
     await sendUdp(second, packet);
-    const left = await waitState(dir, 0);
-    const right = await waitState(dir, 1);
+    const isFull = (state) => state.tcp !== '' && state.udp !== '';
+    const left = await waitRecord(dir, 0, isFull, 3000);
+    const right = await waitRecord(dir, 1, isFull, 3000);
     assert.strictEqual(left.index, 0, JSON.stringify(left));
     assert.strictEqual(right.index, 1, JSON.stringify(right));
     assert.strictEqual(left.count, 2);
@@ -603,8 +402,7 @@ test('server groups - provider receives tcp and udp', async () => {
     assert.strictEqual(left.group, 'rtc');
     assert.deepStrictEqual(left.protocols, ['stun.turn']);
     for (let i = 0; i < sockets.length; i++) sockets[i].destroy();
-    await stopChild(child);
-    child = null;
+    await app.stopApp(running, 'SIGINT');
     const stopped = await readState(dir, 0);
     const other = await readState(dir, 1);
     assert.strictEqual(stopped.stopped, true);
@@ -613,10 +411,11 @@ test('server groups - provider receives tcp and udp', async () => {
     for (let i = 0; i < places.length; i++) {
       await assert.rejects(fsp.access(path.join(dir, places[i])));
     }
+  };
+  try {
+    await withApp(source, check, { ...linkProvider(), files });
   } finally {
     for (let i = 0; i < sockets.length; i++) sockets[i].destroy();
-    if (child) await stopChild(child);
-    await fsp.rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -690,31 +489,11 @@ const writeNamedCert = async (dir, folder, name) => {
 };
 
 const httpExchange = (port, host) =>
-  new Promise((resolve, reject) => {
-    const socket = net.connect({ port, host: '127.0.0.1' });
-    const onError = (error) => reject(error);
-    socket.once('error', onError);
-    socket.once('connect', () => {
-      socket.off('error', onError);
-      socket.on('error', () => {});
-      const lines = [
-        'GET /hello.txt HTTP/1.1',
-        `Host: ${host}`,
-        'Connection: close',
-        '',
-        '',
-      ];
-      socket.end(lines.join('\r\n'));
-    });
-    const chunks = [];
-    socket.on('data', (chunk) => chunks.push(chunk));
-    socket.on('close', () => resolve(Buffer.concat(chunks).toString()));
-  });
+  readResponse(port, 'GET', host, '/hello.txt');
 
-const served = (text) =>
-  text.startsWith('HTTP/1.1 200') && text.includes('hello');
+const served = ({ status, text }) => status === 200 && text.includes('hello');
 
-const refused = (text) => text.startsWith('HTTP/1.1 421');
+const refused = ({ status }) => status === 421;
 
 const isUnrecognized = (error) => {
   const code = error.code ?? '';
@@ -727,7 +506,6 @@ const isUnrecognized = (error) => {
 
 const peerCN = (port, servername) =>
   new Promise((resolve, reject) => {
-    let settled = false;
     let timer = null;
     const socket = tls.connect({
       host: '127.0.0.1',
@@ -737,8 +515,6 @@ const peerCN = (port, servername) =>
       ALPNProtocols: ['http/1.1'],
     });
     const settle = (error, name) => {
-      if (settled) return;
-      settled = true;
       clearTimeout(timer);
       socket.destroy();
       if (error) reject(error);
@@ -820,74 +596,61 @@ test('server groups - balance chooses a port of the named group', async () => {
 test('server groups - https redirect answers 301', async () => {
   const port = await reservePort();
   await withApp(redirectSource(port), async () => {
-    const posted = await readResponse(port, 'POST', 'xxii.chat:444', '/room');
+    const posted = await readResponse(port, 'POST', 'xxii.chat:80', '/room');
     assert.strictEqual(posted.status, 301, posted.location);
-    assert.strictEqual(posted.location, 'https://xxii.chat:444/room');
-    assert.strictEqual(posted.body, '');
+    assert.strictEqual(posted.location, 'https://xxii.chat/room');
+    assert.strictEqual(posted.text, '');
     const got = await readResponse(port, 'GET', 'xxii.chat', '/room?x=1');
     assert.strictEqual(got.status, 301, got.location);
     assert.strictEqual(got.location, 'https://xxii.chat/room?x=1');
-    assert.strictEqual(got.body, '');
+    assert.strictEqual(got.text, '');
   });
 });
 
-const revived = (state, before) => state.started !== before.started;
-
-const waitRevived = async (dir, before) => {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < 8000) {
-    try {
-      const state = await readState(dir, 0);
-      if (revived(state, before)) return state;
-    } catch {
-      // ignore
-    }
-    await sleep(50);
-  }
-  return readState(dir, 0);
-};
+test('server groups - only /api paths are left to the API', async () => {
+  const port = await reservePort();
+  const source = toSection({
+    api: { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] },
+  });
+  const prepare = async (dir) => {
+    const staticDir = path.join(dir, 'static');
+    await fsp.mkdir(staticDir);
+    await fsp.writeFile(path.join(staticDir, 'apidocs.html'), 'docs');
+  };
+  const check = async () => {
+    const docs = await app.request(port, { path: '/apidocs.html' });
+    assert.strictEqual(docs.status, 200);
+    assert.strictEqual(docs.text, 'docs');
+    const api = await app.request(port, { path: '/api/none' });
+    assert.strictEqual(api.status, 404);
+    assert.strictEqual(api.headers['content-type'], 'application/json');
+  };
+  await withApp(source, check, { prepare });
+});
 
 test('server groups - provider thread restarts after a crash', async () => {
   const port = await reservePort();
   const source = groupSource([port], ['stun.turn']);
-  const options = linkProvider();
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-groups-'));
-  let child = null;
-  try {
-    await writeApp(dir, source, options);
-    child = spawnImpress(dir);
-    const log = follow(child);
-    await log.started;
+  const check = async (read, { dir, child }) => {
     const before = await readState(dir, 0);
-    await pushTcp(port, crashPacket());
-    const next = await waitRevived(dir, before);
+    await pushTcp(port, stunPacket('crashonce!!!'));
+    const isRevived = (state) => state.started !== before.started;
+    const next = await waitRecord(dir, 0, isRevived, 8000);
     const detail = `${JSON.stringify(before)} ${JSON.stringify(next)}`;
     assert.notStrictEqual(next.started, before.started, detail);
     assert.strictEqual(child.exitCode, null);
     const packet = stunPacket();
     const expected = packet.toString('hex');
-    const startedAt = Date.now();
-    let served = null;
-    while (Date.now() - startedAt < 8000) {
+    const isServed = async () => {
       await pushTcp(port, packet);
-      try {
-        const state = await readState(dir, 0);
-        if (state.started === next.started && state.tcp === expected) {
-          served = state;
-          break;
-        }
-      } catch {
-        // ignore
-      }
-      await sleep(50);
-    }
+      const state = await readState(dir, 0).catch(() => null);
+      return state?.started === next.started && state.tcp === expected;
+    };
+    const served = await until(isServed, 8000);
     assert.ok(served, JSON.stringify(await readState(dir, 0)));
-    assert.strictEqual(served.tcp, expected);
     assert.strictEqual(child.exitCode, null);
-  } finally {
-    if (child) await stopChild(child);
-    await fsp.rm(dir, { recursive: true, force: true });
-  }
+  };
+  await withApp(source, check, linkProvider());
 });
 
 test('server groups - domains and wildcard certificates', async () => {
@@ -909,26 +672,26 @@ test('server groups - domains and wildcard certificates', async () => {
     domainSource(ports),
     async () => {
       const local = await httpExchange(exact, 'localhost');
-      assert.ok(served(local), local);
+      assert.ok(served(local), local.text);
       const folded = await httpExchange(exact, 'LocalHost.');
-      assert.ok(served(folded), folded);
+      assert.ok(served(folded), folded.text);
       const miss = await httpExchange(exact, 'api.localhost');
-      assert.ok(refused(miss), miss);
-      assert.ok(!miss.includes('hello'), miss);
+      assert.ok(refused(miss), miss.text);
+      assert.ok(!miss.text.includes('hello'), miss.text);
       const sub = await httpExchange(wild, 'api.example.com');
-      assert.ok(served(sub), sub);
+      assert.ok(served(sub), sub.text);
       const apex = await httpExchange(wild, 'example.com');
-      assert.ok(refused(apex), apex);
+      assert.ok(refused(apex), apex.text);
       const deepWild = await httpExchange(wild, 'a.b.example.com');
-      assert.ok(refused(deepWild), deepWild);
+      assert.ok(refused(deepWild), deepWild.text);
       const rootName = await httpExchange(rooted, 'example.com');
-      assert.ok(served(rootName), rootName);
+      assert.ok(served(rootName), rootName.text);
       const deep = await httpExchange(rooted, 'a.b.example.com');
-      assert.ok(served(deep), deep);
+      assert.ok(served(deep), deep.text);
       const beside = await httpExchange(rooted, 'notexample.com');
-      assert.ok(refused(beside), beside);
+      assert.ok(refused(beside), beside.text);
       const anyHost = await httpExchange(open, 'anywhere.test');
-      assert.ok(served(anyHost), anyHost);
+      assert.ok(served(anyHost), anyHost.text);
       const localCert = await peerCN(secure, 'localhost');
       assert.strictEqual(localCert, 'localhost');
       const exactCert = await peerCN(secure, 'api.example.com');
@@ -972,11 +735,8 @@ const readH2 = (port, headers, payload = '') =>
       rejectUnauthorized: false,
       servername: 'localhost',
     });
-    let settled = false;
     let timer = null;
     const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
       clearTimeout(timer);
       session.destroy();
       if (error) reject(error);
@@ -991,15 +751,17 @@ const readH2 = (port, headers, payload = '') =>
     const req = session.request(headers);
     const chunks = [];
     let status = 0;
+    let location = '';
     req.on('response', (head) => {
       status = head[':status'] ?? 0;
+      location = head.location ?? '';
     });
     req.on('data', (chunk) => {
       chunks.push(chunk);
     });
     req.on('end', () => {
       const body = Buffer.concat(chunks).toString();
-      finish(null, { status, body });
+      finish(null, { status, body, location });
     });
     req.once('error', (error) => {
       finish(error, null);
@@ -1008,130 +770,32 @@ const readH2 = (port, headers, payload = '') =>
     else req.end();
   });
 
-const WS_TEXT = 0x1;
-const WS_CLOSE = 0x8;
-
-const maskText = (text) => {
-  const payload = Buffer.from(text);
-  const length = payload.length;
-  const mask = crypto.randomBytes(4);
-  const header = Buffer.alloc(6);
-  header[0] = 0x81;
-  header[1] = 0x80 | length;
-  mask.copy(header, 2);
-  const masked = Buffer.alloc(length);
-  for (let i = 0; i < length; i++) {
-    masked[i] = payload[i] ^ mask[i % 4];
-  }
-  return Buffer.concat([header, masked]);
-};
-
-const nextFrame = (buffer) => {
-  if (buffer.length < 2) return null;
-  const opcode = buffer[0] & 0x0f;
-  let length = buffer[1] & 0x7f;
-  let offset = 2;
-  if (length === 126) {
-    if (buffer.length < 4) return null;
-    length = buffer.readUInt16BE(2);
-    offset = 4;
-  }
-  const end = offset + length;
-  if (buffer.length < end) return null;
-  const payload = buffer.subarray(offset, end);
-  return { opcode, end, payload };
-};
-
-const parsePacket = (text) => {
-  try {
-    return { packet: JSON.parse(text), error: null };
-  } catch (error) {
-    return { packet: null, error };
-  }
-};
-
-const takeText = (buffer) => {
-  let offset = 0;
-  while (offset < buffer.length) {
-    const frame = nextFrame(buffer.subarray(offset));
-    if (!frame) return null;
-    offset += frame.end;
-    if (frame.opcode === WS_TEXT) return frame.payload.toString();
-    if (frame.opcode === WS_CLOSE) return '';
-  }
-  return null;
-};
-
-const wsCall = (port, packet) =>
-  new Promise((resolve, reject) => {
-    const key = crypto.randomBytes(16).toString('base64');
-    const socket = tls.connect({
-      host: '127.0.0.1',
-      port,
-      servername: 'localhost',
-      rejectUnauthorized: false,
-      ALPNProtocols: ['http/1.1'],
-    });
-    let settled = false;
-    let upgraded = false;
-    let pending = Buffer.alloc(0);
-    let timer = null;
-    const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      if (error) reject(error);
-      else resolve(value);
-    };
-    timer = setTimeout(() => {
-      finish(new Error(`timeout websocket ${port}`), null);
-    }, 3000);
-    socket.once('secureConnect', () => {
-      const lines = [
-        'GET / HTTP/1.1',
-        'Host: localhost',
-        'Upgrade: websocket',
-        'Connection: Upgrade',
-        `Sec-WebSocket-Key: ${key}`,
-        'Sec-WebSocket-Version: 13',
-        '',
-        '',
-      ];
-      socket.write(lines.join('\r\n'));
-    });
-    socket.on('data', (chunk) => {
-      pending = Buffer.concat([pending, chunk]);
-      if (!upgraded) {
-        const splitAt = pending.indexOf('\r\n\r\n');
-        if (splitAt < 0) return;
-        const header = pending.subarray(0, splitAt).toString();
-        pending = pending.subarray(splitAt + 4);
-        const switching = header.startsWith('HTTP/1.1 101');
-        if (!switching) {
-          finish(new Error(header), null);
-          return;
-        }
-        upgraded = true;
-        socket.write(maskText(JSON.stringify(packet)));
-      }
-      const text = takeText(pending);
-      if (text === null) return;
-      if (!text) {
-        finish(new Error('websocket closed'), null);
-        return;
-      }
-      const parsed = parsePacket(text);
-      if (parsed.error) {
-        finish(parsed.error, null);
-        return;
-      }
-      finish(null, { status: 101, packet: parsed.packet });
-    });
-    socket.once('error', (error) => {
-      finish(error, null);
-    });
+const wsCall = async (port, packet) => {
+  const req = https.get({
+    host: '127.0.0.1',
+    port,
+    servername: 'localhost',
+    rejectUnauthorized: false,
+    ALPNProtocols: ['http/1.1'],
+    headers: {
+      Host: 'localhost',
+      Upgrade: 'websocket',
+      Connection: 'Upgrade',
+      'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'),
+      'Sec-WebSocket-Version': 13,
+    },
   });
+  const signal = AbortSignal.timeout(3000);
+  const upgrade = await once(req, 'upgrade', { signal });
+  const connection = new Connection(upgrade[1], upgrade[2], { isClient: true });
+  try {
+    connection.sendText(JSON.stringify(packet));
+    const message = await once(connection, 'message', { signal });
+    return { status: upgrade[0].statusCode, packet: JSON.parse(message[0]) };
+  } finally {
+    connection.terminate();
+  }
+};
 
 test('server groups - one tls port serves h2 and websocket', async () => {
   const port = await reservePort();
@@ -1165,5 +829,67 @@ test('server groups - one tls port serves h2 and websocket', async () => {
       assert.strictEqual(ws.packet.result, 5);
     },
     { prepare: prepareApi },
+  );
+});
+
+const readHttps = (port, method, route) =>
+  new Promise((resolve, reject) => {
+    const req = https.request({
+      host: '127.0.0.1',
+      port,
+      method,
+      path: route,
+      servername: 'localhost',
+      rejectUnauthorized: false,
+      headers: { Host: `localhost:${port}`, Connection: 'close' },
+      timeout: 3000,
+    });
+    req.once('response', (res) => {
+      res.resume();
+      const { statusCode: status, headers } = res;
+      res.once('end', () => resolve({ status, location: headers.location }));
+    });
+    req.once('timeout', () => req.destroy(new Error(`timeout ${port}`)));
+    req.once('error', reject);
+    req.end();
+  });
+
+test('server groups - balance and redirect over tls and h2', async () => {
+  const edge = await reservePort();
+  const web = await reservePort();
+  const api = await reservePort();
+  const secure = { tls: true, domains: ['localhost'], host: '127.0.0.1' };
+  const both = ['h2', 'http/1.1'];
+  const source = toSection({
+    edge: { ...secure, ports: [edge], protocols: both, balance: 'api' },
+    web: { ...secure, ports: [web], protocols: both, redirect: 'https' },
+    api: { ...secure, ports: [api], protocols: ['http/1.1'] },
+  });
+  const prepare = (dir) => writeNamedCert(dir, 'localhost', 'localhost');
+  const target = `https://localhost:${api}/picked?x=1`;
+  await withApp(
+    source,
+    async (read) => {
+      const authority = `localhost:${edge}`;
+      const get = { ':path': '/picked?x=1', ':authority': authority };
+      const sent = await readH2(edge, get);
+      assert.strictEqual(sent.status, 302, plain(read()));
+      assert.strictEqual(sent.location, target);
+      const post = await readH2(edge, { ...get, ':method': 'POST' });
+      assert.strictEqual(post.status, 307);
+      assert.strictEqual(post.location, target);
+      const plainGet = await readHttps(edge, 'GET', '/picked?x=1');
+      assert.strictEqual(plainGet.status, 302);
+      assert.strictEqual(plainGet.location, target);
+      const route = { ':path': '/room', ':authority': `localhost:${web}` };
+      const secure = `https://localhost:${edge}/room`;
+      const moved = await readH2(web, route);
+      assert.strictEqual(moved.status, 301);
+      assert.strictEqual(moved.location, secure);
+      const movedPlain = await readHttps(web, 'POST', '/room');
+      assert.strictEqual(movedPlain.status, 301);
+      assert.strictEqual(movedPlain.location, secure);
+    },
+    { prepare },
   );
 });

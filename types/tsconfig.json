@@ -1,11 +1,11 @@
 {
   "compilerOptions": {
     "target": "ESNext",
-    "moduleResolution": "node",
+    "module": "nodenext",
+    "types": ["node"],
     "strict": true,
-    "baseUrl": ".",
     "preserveWatchOutput": true,
-    "skipLibCheck": true
+    "noEmit": true
   },
   "include": ["*.d.ts", "*.ts"]
 }
