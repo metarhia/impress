@@ -3,6 +3,7 @@
 process.title = 'impress';
 
 const fsp = require('node:fs').promises;
+const { Socket } = require('node:net');
 const { Worker, MessageChannel } = require('node:worker_threads');
 const path = require('node:path');
 
@@ -46,9 +47,21 @@ const impress = {
   startTimer: null,
 };
 
+// Node installs synchronous writers on Windows stdio pipes. A full pipe
+// would block even the shutdown timer. Restore normal socket writes only
+// when both the per-stream override and the native switch are present.
+const enableAsyncOutput = (stream) => {
+  if (process.platform !== 'win32' || stream.isTTY) return;
+  if (!(stream instanceof Socket) || !Object.hasOwn(stream, '_write')) return;
+  if (stream._handle?.setBlocking?.(false) !== 0) return;
+  stream._write = Socket.prototype._write;
+  stream._writev = Socket.prototype._writev;
+};
+
 // Output of threads passes the main thread and waits in its stdout for a
 // slow reader. A pipe of a thread ends with the thread or a stream error.
 for (const target of [process.stdout, process.stderr]) {
+  enableAsyncOutput(target);
   target.on('unpipe', (output) => impress.outputs.delete(output));
 }
 
