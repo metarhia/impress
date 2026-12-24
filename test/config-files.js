@@ -555,9 +555,51 @@ test('config/server.js - planned threads carry owner', () => {
   assert.deepStrictEqual(owners, [true, false, false]);
 });
 
+const CLIENT_LIMITS = {
+  maxBodySize: 1000,
+  maxMessageSize: 4000,
+  maxTextSize: 2000,
+  maxInitialTextSize: 1000,
+  maxInitialBinarySize: 3000,
+  messageTimeout: 500,
+  maxCalls: 10,
+  maxMalformedPackets: 1,
+};
+
+test('config/server.js - limits of a client are positive', async () => {
+  const config = await loadConfig();
+  const withLimits = (limits) => {
+    const api = { ...config.server.api, ...limits };
+    return collectConfigErrors({ ...config, server: { api } });
+  };
+  assert.deepStrictEqual(withLimits(CLIENT_LIMITS), []);
+  for (const field of Object.keys(CLIENT_LIMITS)) {
+    for (const value of [0, -1, 1.5, NaN, Infinity, '1000', null]) {
+      const errors = withLimits({ [field]: value });
+      assert.strictEqual(errors.length, 1, `${field} ${value}`);
+      assert.ok(errors[0].includes(`server.api.${field}`), errors[0]);
+    }
+  }
+});
+
+test('config/server.js - planned threads carry limits and origins', () => {
+  const origins = ['https://example.com'];
+  const server = {
+    api: { ports: [8001], protocols: HTTP, ...CLIENT_LIMITS, origins },
+    spare: { ports: [8002], protocols: HTTP, maxTextSize: 1 },
+  };
+  const [api, spare] = planThreads(server, NETWORK_PLAN);
+  assert.deepStrictEqual(api.limits, CLIENT_LIMITS);
+  assert.deepStrictEqual(api.origins, origins);
+  assert.strictEqual(spare.limits.maxTextSize, 1);
+  assert.strictEqual(spare.limits.maxBodySize, undefined);
+  assert.strictEqual(spare.limits.maxCalls, undefined);
+  assert.strictEqual(spare.origins, undefined);
+});
+
 test('config/server.js - threads carry limits of requests', async () => {
   const config = await loadConfig();
-  const least = { maxPipelined: 2 };
+  const least = { maxPipelined: 2, maxConcurrentStreams: 1 };
   for (const field of Object.keys(least)) {
     const plan = (value) => {
       const api = { ports: [8001], protocols: HTTP, [field]: value };
@@ -571,6 +613,127 @@ test('config/server.js - threads carry limits of requests', async () => {
     assert.strictEqual(plan(least[field] - 1)[0], 1);
     assert.strictEqual(plan('4')[0], 1);
   }
+});
+
+test('config/server.js - origins holds what a browser sends', async () => {
+  const config = await loadConfig();
+  const withOrigins = (origins) => {
+    const api = { ...config.server.api, origins };
+    return collectConfigErrors({ ...config, server: { api } });
+  };
+  const valid = [
+    'https://example.com',
+    'HTTPS://Example.com:8443',
+    'http://[::1]:8000',
+    'http://example.com:443',
+    'https://xn--e1afmkfd.example',
+    'app://chat',
+    'app://chat:80',
+    'capacitor://localhost',
+    'chrome-extension://abcdefghijklmnop',
+  ];
+  assert.deepStrictEqual(withOrigins(valid), []);
+  assert.deepStrictEqual(withOrigins(['*']), []);
+  assert.deepStrictEqual(withOrigins([]), []);
+  const invalid = [
+    '',
+    'example.com',
+    'https://example.com/',
+    '*.a.b',
+    'a b',
+    'https://example.com:443',
+    'http://example.com:80',
+    'https://*.example.com',
+    'app://*',
+    'https://пример.example',
+    'https://example.com:99999',
+    'http://127.1',
+    'ws://example.com',
+    'WSS://example.com',
+    'ftp://example.com',
+    'file://example.com',
+    'blob://example.com',
+    'data://example.com',
+    'null',
+  ];
+  for (const origin of invalid) {
+    const errors = withOrigins(['https://example.com', origin]);
+    assert.strictEqual(errors.length, 1, origin);
+    assert.ok(errors[0].includes('server.api.origins[1]'), errors[0]);
+  }
+  assert.strictEqual(withOrigins('*').length, 1);
+  assert.strictEqual(withOrigins(null).length, 1);
+});
+
+test('config/server.js - cors.origin is one exact origin or *', async () => {
+  const config = await loadConfig();
+  const withCors = (cors) => {
+    const api = { ...config.server.api, cors };
+    return collectConfigErrors({ ...config, server: { api } });
+  };
+  const valid = [
+    '*',
+    'https://example.com',
+    'https://example.com:8443',
+    'http://[::1]:8000',
+    'http://127.0.0.1:8000',
+    'capacitor://localhost',
+  ];
+  for (const origin of valid) {
+    assert.deepStrictEqual(withCors({ origin }), [], origin);
+  }
+  assert.deepStrictEqual(withCors({}), []);
+  const invalid = [
+    '',
+    'null',
+    'example.com',
+    'https://example.com/',
+    'https://example.com:443',
+    'https://Example.com',
+    'HTTPS://example.com',
+    'https://*.example.com',
+    'https://a.example, https://b.example',
+    'https://a.example\r\nX-Any: 1',
+    'app://a,b',
+    'app://a\0b',
+    'wss://example.com',
+  ];
+  for (const origin of invalid) {
+    const errors = withCors({ origin });
+    assert.strictEqual(errors.length, 1, origin);
+    assert.ok(errors[0].includes('server.api.cors.origin'), errors[0]);
+  }
+});
+
+test('config/server.js - trustedProxies holds addresses, subnets', async () => {
+  const config = await loadConfig();
+  const withProxies = (trustedProxies) => {
+    const api = { ...config.server.api, trustedProxies };
+    return collectConfigErrors({ ...config, server: { api } });
+  };
+  const valid = ['127.0.0.1', '10.0.0.0/8', '::1', 'fd00::/8', '::/0'];
+  assert.deepStrictEqual(withProxies(valid), []);
+  assert.deepStrictEqual(withProxies([]), []);
+  const invalid = [
+    '127.0.0.1:80',
+    '10.0.0.0/33',
+    '::/129',
+    '10.0.0.0/8/8',
+    '10.0.0.0/',
+    '10.0.0.0/+8',
+    'fe80::1%eth0',
+    'proxy.example',
+    '',
+  ];
+  for (let i = 0; i < invalid.length; i++) {
+    const errors = withProxies(['127.0.0.1', invalid[i]]);
+    assert.strictEqual(errors.length, 1, invalid[i]);
+    const field = 'server.api.trustedProxies[1]';
+    assert.ok(errors[0].includes(field), errors[0]);
+    assert.ok(errors[0].includes('application/config/server.js'));
+  }
+  assert.strictEqual(withProxies('127.0.0.1').length, 1);
+  assert.strictEqual(withProxies(null).length, 1);
 });
 
 test('config files - removed settings fail, scale.js is ignored', async () => {

@@ -13,7 +13,7 @@ const fsp = require('node:fs').promises;
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { Connection } = require('metacom');
+const { Connection, ServerWsTransport } = require('metacom');
 const { planThreads } = require('../lib/config.js');
 const app = require('./helpers/app.js');
 const { readFixture, toSection } = require('./helpers/section.js');
@@ -705,9 +705,10 @@ test('server groups - domains and wildcard certificates', async () => {
   );
 });
 
-const tlsGroup = (port) =>
+const tlsGroup = (port, settings = {}) =>
   toSection({
     api: {
+      ...settings,
       host: '127.0.0.1',
       ports: [port],
       protocols: ['h2', 'http/1.1'],
@@ -830,6 +831,31 @@ test('server groups - one tls port serves h2 and websocket', async () => {
     },
     { prepare: prepareApi },
   );
+});
+
+// That Metacom limits the streams too
+const hasLimits = 'limitMessages' in ServerWsTransport.prototype;
+const STREAMS = { skip: !hasLimits && 'Metacom has no limit of streams' };
+
+test('server groups - a group limits streams of HTTP/2', STREAMS, async () => {
+  const announced = async (settings) => {
+    const port = await reservePort();
+    let limit = 0;
+    const check = async () => {
+      const session = http2.connect(`https://127.0.0.1:${port}`, {
+        rejectUnauthorized: false,
+        servername: 'localhost',
+      });
+      const signal = AbortSignal.timeout(3000);
+      const [remote] = await once(session, 'remoteSettings', { signal });
+      limit = remote.maxConcurrentStreams;
+      session.destroy();
+    };
+    await withApp(tlsGroup(port, settings), check, { prepare: prepareApi });
+    return limit;
+  };
+  assert.strictEqual(await announced({ maxConcurrentStreams: 7 }), 7);
+  assert.strictEqual(await announced({}), 100);
 });
 
 const readHttps = (port, method, route) =>

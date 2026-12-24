@@ -130,6 +130,61 @@ test('lib/balancer - an IPv6 host keeps its address', async () => {
   });
 });
 
+const WRONG_HOSTS = [
+  'other.example/path',
+  'name@other.example',
+  'other.example?',
+  'other.example#',
+  'other\\example',
+  'a b',
+  '-',
+  'a..b',
+  '.',
+  '[::1%eth0]',
+  '[other.example]',
+  `${'a'.repeat(64)}.example`,
+  `${'a.'.repeat(127)}example`,
+];
+
+test('lib/balancer - a wrong host name is answered 400', async () => {
+  for (const fields of [HTTPS, {}]) {
+    await withBalancer(fields, async (port) => {
+      for (const host of WRONG_HOSTS) {
+        const got = await readHttp(port, 'GET', host, '/a');
+        assert.strictEqual(got.status, 400, host);
+        assert.strictEqual(got.location, '', host);
+      }
+      for (const host of ['a_b', 'xn--e1afmkfd.example.', '192.0.2.1']) {
+        const got = await readHttp(port, 'GET', host, '/a');
+        assert.ok(got.location.startsWith(`https://${host}`), host);
+      }
+    });
+  }
+});
+
+test('lib/balancer - every request obeys the domains', async () => {
+  const domains = ['xxii.chat', '*.xxii.chat', '::1'];
+  await withBalancer({ ...HTTPS, domains }, async (port) => {
+    for (const host of ['XXII.chat', 'eu.xxii.chat:80', '[::1]:80']) {
+      const got = await readHttp(port, 'GET', host, '/a');
+      assert.strictEqual(got.status, 301, host);
+    }
+    for (const host of ['other.example', 'xxii.chat.other.example']) {
+      const got = await readHttp(port, 'GET', host, '/a');
+      assert.strictEqual(got.status, 421, host);
+      assert.strictEqual(got.location, '');
+    }
+  });
+});
+
+test('lib/balancer - a target that is not a path is the root', async () => {
+  await withBalancer(HTTPS, async (port) => {
+    const get = (route) => readHttp(port, 'GET', 'xxii.chat', route);
+    const absolute = await get('http://other.example/a');
+    assert.strictEqual(absolute.location, 'https://xxii.chat/');
+  });
+});
+
 test('lib/balancer - balance sends safe and other methods apart', async () => {
   await withBalancer({}, async (port) => {
     const got = await readHttp(port, 'GET', 'api.example:80', '/a?b=1');

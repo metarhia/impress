@@ -17,6 +17,9 @@
 - Close an HTTP/1 connection that has more than `maxPipelined` requests for
   static files without a whole reply, 16 by default and at least 2, a field of
   a server group.
+- Breaking: refuse to start when `cors.origin` of a server group is neither
+  `'*'` nor one origin as a browser sends it, in lower case and without a path
+  or a default port. An empty text admitted every page before.
 - Breaking: serve files of `static` with an unknown extension as
   `application/octet-stream` and not as `text/html`, and send
   `X-Content-Type-Options: nosniff` with every static reply. Add the types of
@@ -44,6 +47,9 @@
 - Breaking: `sessions.js` needs a `length` of at least 36, at least 16
   different `characters` and a `secret` that is not empty. The built-in
   provider throws when the settings give no token.
+- Balance and redirect groups answer 400 to a `Host` that is not a name or an
+  address, and 421 to one that `domains` does not list, for every request of a
+  connection.
 - Name the first ten mismatches in the answer to wrong arguments and the
   number of the others.
 - Give clients at most half of the time that is left in `lifecycle.stop` to
@@ -106,6 +112,17 @@
   are answered 400, and a result that does not match `returns` gets 500.
   To show a thrown message to the client, give the error a numeric code or
   return it.
+- Add optional `trustedProxies` to server groups and pass it to Metacom, so
+  that `context.client.source` is the visitor's address behind an HTTP
+  proxy. A wrong entry stops the start with the path of the setting.
+- Add optional `maxBodySize`, `maxMessageSize`, `maxTextSize`,
+  `maxInitialTextSize` and `messageTimeout` to server groups and pass them
+  to Metacom.
+- Add optional `maxCalls`, `maxMalformedPackets` and `origins` to server
+  groups. Without `origins` a single `cors.origin` also decides which pages
+  may open a WebSocket.
+- Add optional `maxInitialBinarySize` and `maxConcurrentStreams` to server
+  groups and pass them to Metacom.
 - Breaking: `client` limits of `services.js` count calls per visitor across
   HTTP requests and WebSocket connections. `application.setLimitKey(fn)`
   can name the visitor, for example by account. The default is the IPv4

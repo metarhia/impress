@@ -147,7 +147,10 @@ advertise other protocols through `metarhia.protocols` in their package
 manifests. A group can override the network defaults, balance another
 group or redirect to HTTPS. A redirect leads to the first port of the first
 group with `tls`, or to 443 without one. Balance and redirect groups listen
-like the others, so `tls` and `domains` apply to them too.
+like the others, so `tls` and `domains` apply to them too. They redirect to
+the host that the request names, so list your `domains` when a shared cache
+stands in front of them. Another host is then answered 421, and one that is
+not a name or an address 400.
 `timeouts.request` of the group limits the execution of its methods. A
 method that runs out of time is answered with 408.
 
@@ -156,11 +159,88 @@ It handles changes in order within each folder. If either file is removed,
 Impress stops serving that certificate. If the files do not match during
 renewal, Impress keeps serving the previous certificate.
 
+Behind an HTTP proxy such as nginx, list its addresses in `trustedProxies`
+of the group, so that `context.client.source` is the visitor's address
+taken from `X-Forwarded-For` instead of the proxy's:
+
+```js
+({
+  api: {
+    host: '127.0.0.1',
+    ports: [8000],
+    protocols: ['http/1.1'],
+    trustedProxies: ['127.0.0.1', '10.0.0.0/8'],
+  },
+});
+```
+
+Entries are IPv4 or IPv6 addresses or subnets in CIDR notation, without
+ports. A wrong entry stops the start with its path, such as
+`server.api.trustedProxies[1]`. The list is empty by default and the
+header is then ignored. Metacom applies it to HTTP requests and WebSocket
+connections and reads the header only from a listed address. See
+"Behind an HTTP proxy" in Metacom for the rules.
+
+A group can also limit what a client sends. Absent fields leave the defaults
+of Metacom:
+
+- `maxBodySize`: bytes of an HTTP body, a longer one is answered 413.
+- `maxMessageSize`: bytes of any WebSocket message, 16 MiB by default.
+- `maxTextSize`: bytes of a WebSocket text message, 4 MiB by default, and
+  `maxInitialTextSize` the same before the client has a session, 256 KiB.
+- `maxInitialBinarySize`: bytes of a binary WebSocket message before the
+  client has a session, 1 MiB by default.
+- `messageTimeout`: milliseconds in which a WebSocket message that has begun,
+  in one frame or in many, ends or brings 64 KiB more, 30000 by default.
+  Replies and events that wait for a slow client have to move by 1 MiB, or all
+  of them, in each 16 of these times.
+- `maxCalls`: calls in flight of one connection, one more is answered 429.
+  `client` of `services.js` counts those of a visitor over all connections.
+- `maxMalformedPackets`: packets that break the protocol, the next one closes
+  the connection.
+- `maxConcurrentStreams`: requests of one HTTP/2 connection without a whole
+  reply, 100 by default. The client is told the number and lets the next ones
+  wait. It holds for balance and redirect groups too.
+
+Past a limit of a WebSocket message the connection is closed. A connection
+without any traffic is pinged and closed when it does not answer, one that
+still sends or takes data is not.
+
 `maxPipelined` of the group is a limit of Impress itself: how many requests
 for static files one HTTP/1 connection may have without a whole reply, 16 by
 default and at least 2. One more closes the connection. Browsers and proxies
 send the next request after the reply, only a client that sends several ahead
 can meet it.
+
+`cors.origin` names the origin whose pages may read HTTP replies. When it is
+set and not `'*'`, only pages of that origin may open a WebSocket too. Pages
+that Impress serves itself are then refused with 403, unless `cors.origin` is
+their own origin. List every origin in `origins`:
+
+```js
+({
+  api: {
+    ports: [8000],
+    protocols: ['http/1.1'],
+    cors: { origin: 'https://chat.example.com' },
+    origins: ['https://chat.example.com', 'https://example.com'],
+  },
+});
+```
+
+An origin has a scheme, a host and a port if it is not the default one, but
+no path and no `*`. Its scheme is that of the page, `https` and not `wss`,
+or the own one of an installed application. Another entry stops the start, and
+so does another `cors.origin`, which is `'*'` or one origin in lower case.
+`['*']` accepts every page. Only it, or no restriction at all, admits a
+sandboxed frame, whose origin is `null`, and a page opened from a local file,
+which has no origin that can be listed. A client that sends no `Origin`, as
+programs other than browsers do, is accepted.
+
+`maxTextSize`, `maxInitialTextSize`, `maxInitialBinarySize`,
+`messageTimeout`, `maxCalls`, `maxMalformedPackets`, `maxConcurrentStreams`
+and the check of origins need a Metacom that knows them. An older one ignores
+them and has other defaults.
 
 The built-in provider in `api.auth.provider` makes tokens of `length` from
 `characters` in `sessions.js`, the last four being a checksum with `secret`.
@@ -272,9 +352,9 @@ without the file, and `0` switches it off. Durations are in milliseconds.
    visitor. All three scopes apply together. Exceeding any limit returns
    429 before admission. The section's `client` also covers API files and
    discovery. By default Impress counts calls by IPv4 address or IPv6
-   `/64` network, using `context.client.source`. Visitors behind one proxy
-   share one count. IPv4-mapped IPv6 addresses share the count of the IPv4
-   address.
+   `/64` network, using `context.client.source` (see `trustedProxies`).
+   Visitors behind a proxy that is not listed there share one count.
+   IPv4-mapped IPv6 addresses share the count of the IPv4 address.
    The application can name another key, such as a signed-in account.
 
    ```js

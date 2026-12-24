@@ -27,11 +27,40 @@ export interface ServerGroup {
   timeouts?: NetworkConfig['timeouts'];
   queue?: NetworkConfig['queue'];
   cors?: {
+    // One origin as a browser sends it, in lower case, or '*', the default
     origin?: string;
   };
+  // Origins of pages that may open a WebSocket, ['*'] for any. Without it
+  // cors.origin, or any when that is not set or is '*'
+  origins?: Array<string>;
+  // Addresses and subnets of HTTP proxies whose X-Forwarded-For gives
+  // the visitor's address, such as '127.0.0.1' or '10.0.0.0/8'
+  trustedProxies?: Array<string>;
+  // Limits of Metacom, which has the defaults. Bytes of an HTTP body
+  maxBodySize?: number;
+  // Bytes of any WebSocket message, 16 MiB by default
+  maxMessageSize?: number;
+  // Bytes of a WebSocket text message
+  maxTextSize?: number;
+  // The same before the client has a session
+  maxInitialTextSize?: number;
+  // Bytes of a binary WebSocket message before the client has a session,
+  // 1 MiB by default
+  maxInitialBinarySize?: number;
+  // Milliseconds in which a WebSocket message that has begun has to end or to
+  // bring 64 KiB more. Output that waits has to move by 1 MiB, or all of it,
+  // in each 16 of them
+  messageTimeout?: number;
+  // Calls in flight of one connection
+  maxCalls?: number;
+  // Packets that break the protocol before the connection is closed
+  maxMalformedPackets?: number;
   // Requests for static files that one HTTP/1 connection may send ahead,
   // 16 by default, at least 2; one more closes it
   maxPipelined?: number;
+  // Requests of one HTTP/2 connection without a whole reply, 100 by default.
+  // The client is told and lets the next ones wait
+  maxConcurrentStreams?: number;
 }
 
 export interface ServerConfig {
