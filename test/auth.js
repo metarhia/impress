@@ -14,6 +14,13 @@ test('lib/auth - should generate token as non-empty string', () => {
   assert.ok(token.length > 0);
 });
 
+test('lib/auth - settings without a token are refused', () => {
+  for (const wrong of [{ length: 3 }, { secret: '' }, { characters: '' }]) {
+    const provider = auth({ ...OPTIONS, ...wrong });
+    assert.throws(() => provider.generateToken(), /sessions\.js/);
+  }
+});
+
 test('lib/auth - should create and read session', async () => {
   const provider = auth(OPTIONS);
   const token = 'create-read-token';

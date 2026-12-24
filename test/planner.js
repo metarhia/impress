@@ -167,6 +167,33 @@ test('lib/planner - should restore tasks from persisted files', async () => {
   await planner2.stop();
 });
 
+test('lib/planner - only the id of a task names its file', async () => {
+  const dir = await makeDir();
+  const outside = path.join(dir, 'package.json');
+  const tasks = path.join(dir, 'tasks');
+  await fsp.mkdir(tasks);
+  await fsp.writeFile(outside, '{}');
+  const task = { app: 'app', name: 'own', every: '1d', args: {}, run: 'lib.a' };
+  const write = (name, id) =>
+    fsp.writeFile(path.join(tasks, name), JSON.stringify({ id, ...task }));
+  await write('own.json', 'own');
+  await write('wrong.json', '../package');
+  const other = path.join(tasks, 'other.json');
+  await fsp.writeFile(other, 'damaged');
+  const planner = await createPlanner(tasks);
+  assert.deepStrictEqual([...planner.tasks.keys()], ['own']);
+  const nested = path.join(outside, '..', 'package');
+  for (const id of ['../package', nested, 'other', '', undefined]) {
+    await planner.remove(id);
+  }
+  await fsp.access(outside);
+  await fsp.access(other);
+  // A file written by hand can name its task as it likes
+  await planner.remove('own');
+  const left = await fsp.readdir(tasks);
+  assert.deepStrictEqual(left.sort(), ['other.json', 'wrong.json']);
+});
+
 test('lib/planner - remove non-existent id should not throw', async () => {
   const planner = await createPlanner();
   await assert.doesNotReject(() => planner.remove('nonexistent-id'));

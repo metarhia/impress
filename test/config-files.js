@@ -390,12 +390,16 @@ testSection(
   [
     ['zero expire', { ...SESSIONS, expire: 0 }],
     ['expire longer than a timer', { ...SESSIONS, expire: MONTH_MS }],
+    ['the shortest token', { ...SESSIONS, length: 36 }],
   ],
   [
     ...[-1, 1.5, NaN, Infinity, '1000', null].map((expire) => [
       'expire',
       expire,
     ]),
+    ...[0, 8, 35, 40.5, NaN, null].map((length) => ['length', length]),
+    ...['', 'abc', 'ab'.repeat(8), null].map((text) => ['characters', text]),
+    ...['', null].map((text) => ['secret', text]),
   ].map(([field, value]) => [
     `${field} ${value}`,
     { ...SESSIONS, [field]: value },

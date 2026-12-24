@@ -162,8 +162,11 @@ default and at least 2. One more closes the connection. Browsers and proxies
 send the next request after the reply, only a client that sends several ahead
 can meet it.
 
-The built-in provider in `api.auth.provider` keeps sessions in memory. They
-expire when unused for `expire` milliseconds from `sessions.js`. Each call
+The built-in provider in `api.auth.provider` makes tokens of `length` from
+`characters` in `sessions.js`, the last four being a checksum with `secret`.
+The start stops unless `length` is at least 36, there are at least 16
+different `characters` and `secret` is not empty. Sessions stay in memory
+and expire when unused for `expire` milliseconds from `sessions.js`. Each call
 made in a session counts as its use. After that a `session` method returns
 403 on an open connection too, while public methods can start a new session.
 Zero keeps sessions until they are deleted. Deleting a session signs it out
@@ -228,7 +231,10 @@ belong to this call. A later replacement survives.
 Registered methods take priority over API files of the same name. Removing
 a registration reveals the file again. The built-in `system/introspect`
 combines both sources for `client.load('unit', 'unit.2')`. An explicit
-`system/introspect` method can override discovery.
+`system/introspect` method can override discovery. One call describes up to
+64 names of units and answers 400 to a longer list, also when a method of
+the application calls `application.introspect`. Names that differ only after
+the version are described once.
 
 Registered methods default to `access: 'public'`. Choose `access: 'session'`
 to require an application session. API files default to session access.
@@ -499,7 +505,9 @@ one-time task, Impress keeps the task due in its file and tries again
 after one second. If shutdown interrupts the wait or a retry, the task
 runs when the planner opens, even after its scheduled minute.
 `application.scheduler.remove(id)` also cancels a task waiting for a
-queue slot or a worker. An interval task that gets no worker waits for
+queue slot or a worker. It ignores an id that names no task. Ids are easy
+to guess, so check that a task belongs to the client before removing it by
+an id the client has sent. An interval task that gets no worker waits for
 its next interval. Once Impress sends a job to a worker, a failure or
 lost reply counts as a run.
 
@@ -525,7 +533,9 @@ of an exclusive job occupies its own worker, so it needs a second one.
 
 If the pool cannot supply a worker in time, `application.invoke` rejects
 with `ENOTHREAD`. A job of `application.invoke` or of the scheduler is
-called as `handler(args, context)`. `context.signal` aborts with `ETIMEOUT`
+called as `handler(args, context)`. Its name, such as `lib.reports.daily`,
+leads through own properties to a function in `lib`, `domain`, `db`, `bus` or
+`api`, and `args` is an object. `context.signal` aborts with `ETIMEOUT`
 after `workers.timeout` and with code 503 when shutdown has given it the `grace`
 of `services.js`. Shutdown refuses new jobs and waits for running ones like
 for method calls. A module's `stop` hook can return a plain value or a

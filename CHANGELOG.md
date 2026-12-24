@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Describe up to 64 units in one call of `system/introspect` or
+  `application.introspect`, each unit and version once. A longer list is
+  answered 400.
 - Breaking: `client` of `services.js` is 64 by default, also without the file.
   A visitor with more calls in flight gets 429. `client: 0` switches the
   limit off.
@@ -31,6 +34,16 @@
 - Tell an error that a method or the guard returns from data by its type. An
   object with the fields of an error is a result and is checked by `returns`.
   The class of an error can have any name.
+- `scheduler.remove` ignores an id that is neither that of a stored task nor
+  of the form that `scheduler.add` returns. A task file whose id holds a path
+  is logged and left in place.
+- Breaking: a job of `application.invoke` or the scheduler names a function in
+  `lib`, `domain`, `db`, `bus` or `api` that is an own property of its module,
+  and its `args` are an object. Other names, such as `node.os.hostname`, are
+  not found.
+- Breaking: `sessions.js` needs a `length` of at least 36, at least 16
+  different `characters` and a `secret` that is not empty. The built-in
+  provider throws when the settings give no token.
 - Name the first ten mismatches in the answer to wrong arguments and the
   number of the others.
 - Give clients at most half of the time that is left in `lifecycle.stop` to

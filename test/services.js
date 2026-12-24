@@ -38,6 +38,31 @@ test('services - register, call, introspect and remove', async () => {
   unregister();
 });
 
+test('discovery describes each unit and version once', () => {
+  prepare();
+  application.register('math', { add: async ({ a, b }) => a + b });
+  const units = ['math', 'math.2', 'math.2.a', 'math.2.b', 'math'];
+  const intro = application.introspect(units);
+  assert.deepStrictEqual(Object.keys(intro), ['math', 'math.2']);
+  assert.deepStrictEqual(intro['math.2'], intro.math);
+});
+
+test('discovery refuses a list that is too long with 400', async () => {
+  prepare();
+  application.register('math', { add: async ({ a, b }) => a + b });
+  const names = (count) =>
+    Array.from({ length: count }, (item, i) => `math.${i}`);
+  const accepted = await callMethod('system', 'introspect', {}, names(64));
+  assert.strictEqual(Object.keys(accepted).length, 64);
+  const refused = [names(65), ['m'.repeat(1025)], [1], {}];
+  for (const units of refused) {
+    const reply = await callMethod('system', 'introspect', {}, units);
+    assert.strictEqual(reply.code, 400);
+  }
+  // Applications publish introspect as a method of their own too
+  assert.throws(() => application.introspect(names(65)), { code: 400 });
+});
+
 test('discovery waits in the application queue and stops with it', async () => {
   prepare();
   const single = new Queue({ concurrency: 1, size: 1, timeout: 1000 });

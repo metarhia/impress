@@ -104,7 +104,9 @@ export interface CacheConfig {
 }
 
 export interface SessionsConfig {
+  // At least 16 different ones
   characters: string;
+  // At least 36
   length: number;
   secret: string;
   // Milliseconds since the last use, 0 keeps sessions until deleted

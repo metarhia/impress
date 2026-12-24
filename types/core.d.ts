@@ -11,6 +11,7 @@ export interface Task {
   name: string;
   every: string;
   args: object;
+  // A function in lib, domain, db, bus or api, such as 'lib.reports.daily'
   run: string;
 }
 
@@ -25,6 +26,7 @@ export interface Scheduler {
 }
 
 export interface InvokeTarget {
+  // As in run of a task
   method: string;
   args: object;
   // Runs alone on its worker, after the jobs that run there have ended
@@ -95,7 +97,8 @@ export interface Application extends EventEmitter {
   resources: Static;
   schemas: Schemas;
   scheduler: Scheduler;
-  // An unversioned unit uses its highest version with methods
+  // An unversioned unit uses its highest version with methods. Takes up to
+  // 64 names, a longer list is refused with 400
   introspect: (units: Array<string>) => Promise<object>;
   // Rejects with ENOTHREAD if the pool cannot supply a worker
   invoke: (target: InvokeTarget) => Promise<unknown>;

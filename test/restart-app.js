@@ -240,6 +240,44 @@ test('restart app - a synchronous job runs on the pool', async () => {
   );
 });
 
+test('restart app - a job runs only code of the application', async () => {
+  const files = {
+    ...JOBS,
+    'api/jobs/any.js': publicMethod(`
+      const show = (error) => error.message;
+      return application.invoke(args).then((result) => ({ result }), show);
+    `),
+  };
+  const none = 'Handler not found';
+  const wrong = 'Arguments of a job must be an object';
+  const args = { n: 2 };
+  const cases = [
+    [{ method: 'lib.jobs.double', args }, { result: 4 }],
+    [{ method: 'node.os.hostname', args }, none],
+    [{ method: 'process.uptime', args }, none],
+    [{ method: 'application.introspect', args }, none],
+    [{ method: 'lib.jobs.double.call', args }, none],
+    [{ method: 'lib.constructor', args }, none],
+    [{ method: 'lib.jobs', args }, none],
+    [{ method: 'lib.jobs.none.name', args }, none],
+    [{ args }, none],
+    [{ method: 'lib.jobs.double', args: 'text' }, wrong],
+    [{ method: 'lib.jobs.double', args: [1] }, wrong],
+    [{ method: 'lib.jobs.double', args: null }, wrong],
+  ];
+  await withApp(
+    files,
+    async ({ port }) => {
+      for (const [job, expected] of cases) {
+        const reply = await call(port, 'jobs/any', job);
+        const { result: answered } = JSON.parse(reply.text);
+        assert.deepStrictEqual(answered, expected, JSON.stringify(job));
+      }
+    },
+    POOL,
+  );
+});
+
 test('restart app - a job reads its signal, timeout and grace', async () => {
   const timed = { ...POOL, timeout: 200 };
   await withApp(
