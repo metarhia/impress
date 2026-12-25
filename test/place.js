@@ -88,6 +88,29 @@ test('place keeps the order of files that it reads at once', async () => {
   }
 });
 
+test('place ignores settings of ESLint that the watcher reports', async () => {
+  const dir = await makeDir();
+  const { errors, console } = collectErrors();
+  const place = new Place('lib', createHost({ path: dir, console }));
+  const read = [];
+  place.read = async (file) => void read.push(place.relative(file));
+  const files = { 'a.js': '', '.eslintrc.js': '', '.eslint-rules/b.js': '' };
+  try {
+    await writeFiles(place.path, files);
+    await place.load();
+    assert.deepStrictEqual(read, ['a.js']);
+    // A saved file and a new directory come the way of the watcher
+    await place.change(path.join(place.path, '.eslintrc.js'));
+    await place.load(path.join(place.path, '.eslint-rules'));
+    // The watcher looks into such a directory too
+    await place.change(path.join(place.path, '.eslint-rules', 'b.js'));
+    assert.deepStrictEqual(read, ['a.js']);
+    assert.deepStrictEqual(errors, []);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
 test('place logs a directory it can not read', async () => {
   const { errors, console } = collectErrors();
   const place = new Place('missing', createHost({ console }));

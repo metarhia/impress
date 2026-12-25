@@ -8,22 +8,39 @@ const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
 const { createHost, quiet } = require('./helpers/host.js');
 const { Schemas } = require('../lib/schemas.js');
 
-test('lib/schemas - a new directory extends the model', async () => {
+test('lib/schemas - only files of the directory itself count', async () => {
   const dir = await makeDir();
-  const nested = path.join(dir, 'schemas', 'nested');
+  const root = path.join(dir, 'schemas');
+  const nested = path.join(root, 'nested');
+  const added = path.join(nested, 'Added.js');
   try {
     const host = createHost({ path: dir, console: quiet });
     const schemas = new Schemas('schemas', host);
-    await writeFiles(dir, { 'schemas/Root.js': `({ name: 'string' });\n` });
+    const names = () => [...schemas.model.entities.keys()];
+    await writeFiles(root, {
+      'Root.js': `({ name: 'string' });\n`,
+      'nested/Added.js': `({ count: 'number' });\n`,
+      'nested/Root.js': `({ count: 'number' });\n`,
+    });
     await schemas.load();
     const { model } = schemas;
-    assert.deepStrictEqual([...model.entities.keys()], ['Root']);
+    assert.deepStrictEqual(names(), ['Root']);
 
-    await writeFiles(nested, { 'Added.js': `({ count: 'number' });\n` });
+    // As the watcher reports a new directory, a change and a removal
     await schemas.load(nested);
+    await schemas.change(added);
+    await schemas.change(path.join(nested, 'Root.js'));
+    schemas.delete(path.join(nested, 'Root.js'));
+    schemas.delete(nested);
     assert.strictEqual(schemas.model, model);
-    assert.deepStrictEqual([...model.entities.keys()], ['Root', 'Added']);
-    assert.strictEqual(schemas.get('Added').check({ count: 1 }).valid, true);
+    assert.deepStrictEqual(names(), ['Root']);
+    assert.strictEqual(schemas.get('Root').check({ name: 'a' }).valid, true);
+
+    await writeFiles(root, { 'Next.js': `({ count: 'number' });\n` });
+    await schemas.change(path.join(root, 'Next.js'));
+    assert.deepStrictEqual(names(), ['Root', 'Next']);
+    schemas.delete(path.join(root, 'Next.js'));
+    assert.deepStrictEqual(names(), ['Root']);
   } finally {
     await removeDir(dir);
   }

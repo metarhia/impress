@@ -43,6 +43,27 @@ test('validation and domain errors use the current call context', async () => {
   }
 });
 
+test('a call without arguments gets an empty object', async () => {
+  const guarded = [];
+  const guard = (context, target, args) => void guarded.push(args);
+  const app = { ...createApplication(), guard };
+  const script = () => ({
+    parameters: { 'name?': 'string' },
+    method: async ({ name = 'none' }) => name,
+  });
+  const service = async (args) => Object.keys(args).length;
+  const file = new Procedure(script, 'method', app);
+  const method = new ServiceProcedure(service, 'public', app, NO_LIMITS);
+  const context = () => ({ signal: new AbortController().signal });
+  for (const args of [undefined, null, {}]) {
+    assert.strictEqual(await file.invoke(context(), args), 'none');
+    assert.strictEqual(await method.invoke(context(), args), 0);
+  }
+  assert.deepStrictEqual(guarded, new Array(6).fill({}));
+  const answer = await file.invoke(context(), 0);
+  assert.strictEqual(answer.code, 400);
+});
+
 test('timeout during validation never starts the handler', async () => {
   const ready = Promise.withResolvers();
   const app = createApplication({ request: 10 });

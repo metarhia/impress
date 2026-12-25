@@ -9,14 +9,15 @@ const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { until, toLogLine, errorToLog } = require('metautil');
+const { until, errorToLog } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
 const { Planner } = require('./lib/planner.js');
 const { WorkerPool, runOnPool } = require('./lib/pool.js');
 const configLib = require('./lib/config.js');
-const { collectConfigErrors, loadProviders, planThreads } = configLib;
+const { collectConfigErrors, planThreads } = configLib;
+const { loadProviders, copyWarnings } = configLib;
 
 const PATH = process.cwd();
 const WORKER_PATH = path.join(__dirname, 'lib/worker.js');
@@ -199,7 +200,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   app.threads.add(id);
 
   worker.on('error', (error) => {
-    impress.console.error(toLogLine(`${error?.message ?? error}`, 1000));
+    impress.console.error(errorToLog(error));
   });
 
   // A thread that fails is started again, after a pause if it failed
@@ -246,6 +247,8 @@ const loadApplication = async (dir, master, discovered) => {
     logger.on('error', logError('Logger'));
     if (logger.active) impress.console = logger.console;
     impress.logger = logger;
+    const warnings = copyWarnings(PATH);
+    for (const text of warnings) impress.console.warn(text);
     const tasksPath = path.join(dir, 'tasks');
     const tasksConfig = config.scheduler;
     impress.planner = await new Planner(tasksPath, tasksConfig, impress);

@@ -324,6 +324,23 @@ test('server groups - provider index follows thread order', () => {
   assert.strictEqual(threads[3].providers[0].name, 'fixture-provider');
 });
 
+test('server groups - a redirect group is no member of a provider', () => {
+  const providers = [{ name: 'fixture-provider', protocols: ['stun.turn'] }];
+  const protocols = ['http/1.1', 'stun.turn'];
+  const web = { ports: [80], protocols, redirect: 'https' };
+  const edge = { ports: [8000], protocols, balance: 'api' };
+  const api = { ports: [8001], protocols };
+  const rtc = { ports: [3478], protocols: ['stun.turn'] };
+  const threads = planThreads({ web, edge, api, rtc }, network, providers);
+  const members = threads.map((thread) => thread.providers);
+  assert.deepStrictEqual(members[0], []);
+  assert.deepStrictEqual(members[1], []);
+  assert.strictEqual(members[2][0].index, 0);
+  assert.strictEqual(members[2][0].count, 2);
+  assert.strictEqual(members[3][0].index, 1);
+  assert.strictEqual(members[3][0].count, 2);
+});
+
 test('server groups - missing provider is rejected', async () => {
   const port = await reservePort();
   const source = groupSource([port], ['stun.nat-discovery']);

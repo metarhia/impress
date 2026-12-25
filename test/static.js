@@ -210,6 +210,28 @@ test('lib/static - answers pages over the cache limit', async () => {
   });
 });
 
+test('lib/static - a missing file gets the page of its directory', async () => {
+  const files = {
+    'static/.404.html': 'page of the root',
+    'static/docs/.404.html': 'page of docs',
+    'static/docs/.hidden': 'hidden',
+    'static/docs/sub/file.txt': 'file',
+  };
+  await withFiles(files, async (get) => {
+    const urls = ['/docs/none', '/docs/none/', '/docs/sub/none'];
+    for (const url of [...urls, '/docs/.hidden']) {
+      const { status, text } = await get(url);
+      assert.strictEqual(status, 404, url);
+      assert.strictEqual(text, files['static/docs/.404.html'], url);
+    }
+    for (const url of ['/none', '/other/none', '/other/none/']) {
+      const { status, text } = await get(url);
+      assert.strictEqual(status, 404, url);
+      assert.strictEqual(text, files['static/.404.html'], url);
+    }
+  });
+});
+
 const READ_ERROR = 'lib/static - a read error closes the connection';
 test(READ_ERROR, { timeout: 5000 }, async () => {
   const { errors, console } = collectErrors();

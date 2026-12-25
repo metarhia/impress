@@ -27,7 +27,10 @@ It also needs Metautil 6 from its branch
 [shared-utilities](https://github.com/metarhia/metautil/pull/364), which is
 not published yet. All packages here share it through `overrides` of
 `package.json`. An application needs the same dependency and `overrides` in
-its own `package.json`, since npm reads them only there.
+its own `package.json`, since npm reads them only there. When the application
+has a Metautil or Metacom of its own beside that of Impress, the server works
+with both and logs a warning at the start. It names the package, both versions
+and their places.
 Once the Git revisions are available to your checkout, run
 `npm ci --allow-git=root` with npm 12, followed by `npm test`.
 
@@ -71,6 +74,9 @@ the highest version that has methods. Removing its last method brings
 back the previous version. When files return, the first method makes that
 version available again.
 
+A call without arguments, or with `null` for them, counts as one with an empty
+object, for API files, registered services and the guard alike.
+
 ## Broken files
 
 Files in `schemas`, `lib`, `db`, `bus` and `domain` are code that the whole
@@ -90,6 +96,9 @@ it has loaded. If it is broken, Impress logs the error and the last valid
 version stays. A new version of an API file takes its old methods away in
 the same step, including those it no longer has. Start hooks do not run
 again after a change.
+
+Schemas are the files of the directory `schemas` itself. A directory in it is
+ignored, at the start and when it changes.
 
 ## Errors
 
@@ -128,12 +137,13 @@ the first ten mismatches. A result that does not match `returns` is a fault
 of the server and is answered 500. A timeout keeps the code 408 and its message,
 and a call refused for missing protection keeps `EPROTECTION`.
 
-Impress writes the message of a failed job or task or of an uncaught error to
-the log on one line of at most 1000 characters. Line breaks and other control
-characters, which a client can send in its arguments, are escaped as `\u{a}`,
-also in URLs and in the names of fields that did not match. The answer to the
-client keeps these names as they are. What the application itself writes with
-`console` stays as it is.
+Impress writes the message of an error to the log on one line of at most 1000
+characters, followed by the frames of its stack and by its causes. Line breaks
+and other control characters, which a client can send in its arguments, are
+escaped as `\u{a}`, also in URLs and in the names of fields that did not match.
+The answer to the client keeps these names as they are. Errors of loading a file
+of the application keep the lines of source that they show. What the application
+itself writes with `console` stays as it is.
 
 ## Configuration
 
@@ -161,7 +171,8 @@ advertise other protocols through `metarhia.protocols` in their package
 manifests. A group can override the network defaults, balance another
 group or redirect to HTTPS. A redirect leads to the first port of the first
 group with `tls`, or to 443 without one. Balance and redirect groups listen
-like the others, so `tls` and `domains` apply to them too. They redirect to
+like the others, so `tls` and `domains` apply to them too. They take only
+`http/1.1` and `h2`, another protocol stops the start. They redirect to
 the host that the request names, so list your `domains` when a shared cache
 stands in front of them. Another host is then answered 421, and one that is
 not a name or an address 400.
@@ -255,12 +266,13 @@ one included. Others are answered 403:
 
 An origin has a scheme, a host and a port if it is not the default one, but
 no path and no `*`. Its scheme is that of the page, `https` and not `wss`,
-or the own one of an installed application. Another entry stops the start, and
-so does another `cors.origin`, which is `'*'` or one origin in lower case.
-`['*']` accepts every page. Only it, or no restriction at all, admits a
-sandboxed frame, whose origin is `null`, and a page opened from a local file,
-which has no origin that can be listed. A client that sends no `Origin`, as
-programs other than browsers do, is accepted.
+or the own one of an installed application. It holds visible ASCII characters
+only, as a browser sends it. Another entry stops the start, and so does
+another `cors.origin`, which is `'*'` or one origin in lower case. `['*']`
+accepts every page. Only it, or no restriction at all, admits a sandboxed
+frame, whose origin is `null`, and a page opened from a local file, which has
+no origin that can be listed. A client that sends no `Origin`, as programs
+other than browsers do, is accepted.
 
 The limits of a client and of connections and the check of origins need a
 Metacom that knows them. An older one ignores them and has other defaults.
@@ -302,9 +314,9 @@ A file of `static` whose extension Impress does not know goes out as
 begins with a dot are not served and answered with 404. The exceptions are
 the directory `.well-known` and the pages that Impress answers with:
 `.virtual.html` for the paths of a directory without a file, and pages of a
-status, such as `.404.html`. These are served by their own name too. A link
-shows what it leads to inside of `static`, names that begin with a dot
-included.
+status, such as `.404.html`, of the nearest directory above the path that
+has one. These are served by their own name too. A link shows what it leads to
+inside of `static`, names that begin with a dot included.
 
 ## Services
 

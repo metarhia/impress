@@ -14,6 +14,13 @@
 - Discovery names the arguments of a method without their default values. A
   method whose arguments can not be read, such as with a nested pattern, a
   rest element, a comment or an object with fields as a default, has none.
+- Read these names and open the thread links with the Metautil and Metacom
+  of Impress, also when the application has copies of its own. An older
+  Metautil there brought the default values back, and an older Metacom ended
+  the start with `MetacomPeer is not a constructor` and not with the reason.
+- Log one warning at the start for a Metautil or Metacom that the application
+  has beside that of Impress, with both versions, their places and the entry of
+  `overrides` that leaves one copy.
 - Describe up to 64 units in one call of `system/introspect` or
   `application.introspect`, each unit and version once. A longer list is
   answered 400.
@@ -32,6 +39,10 @@
 - Breaking: refuse to start when `cors.origin` of a server group is neither
   `'*'` nor one origin as a browser sends it, in lower case and without a path
   or a default port. An empty text admitted every page before.
+- Refuse an origin with a character outside of visible ASCII in `origins`
+  and `cors.origin`, and a `cors.origin` with an own scheme that is not in
+  lower case. No API call over HTTP got a reply when `cors.origin` had such a
+  character.
 - Breaking: serve files of `static` with an unknown extension as
   `application/octet-stream` and not as `text/html`, and send
   `X-Content-Type-Options: nosniff` with every static reply. Add the types of
@@ -39,6 +50,9 @@
 - Breaking: answer 404 for files and directories of `static` with a name that
   begins with a dot, except `.well-known` and pages like `.404.html` and
   `.virtual.html`.
+- Static files: answer a missing file with the `.404.html` of the nearest
+  directory above it, as a hidden file is answered. It got the page of the
+  root of `static`.
 - Breaking: a thrown error keeps its message and numeric code for the client
   only if it is an `Error` or `DomainError` of Metautil, as in application
   code. Other exceptions with a numeric code, such as a `DOMException` or an
@@ -49,6 +63,8 @@
 - Breaking: answer a call over HTTP that runs out of time with the status 504.
   The status 408 let a browser send the request again by itself. The code in
   the body stays 408, and so does that over WebSocket.
+- A call without arguments, or with `null` for them, gets an empty object, also
+  in a registered service and in the guard.
 - Tell an error that a method or the guard returns from data by its type. An
   object with the fields of an error is a result and is checked by `returns`.
   The class of an error can have any name.
@@ -75,6 +91,11 @@
   messages of failed jobs, tasks and uncaught errors, the URL of requests for
   static files and the names of fields that did not match. The method of such a
   request is cut at 200 characters.
+- Log all errors in this form, with their stack and causes, except those of
+  loading the code of the application, which show lines of its source: also of
+  `start` and `stop` hooks, steps of the shutdown, certificates and files of
+  tasks. The cause of a failed hook was missing, and a failed `start` hook was
+  logged twice.
 - Check the session of a call again after it has waited in a queue or for
   the guard. A call whose session was deleted, has expired or was replaced
   on its connection gets 403, and a newer session of the connection stays.
@@ -179,11 +200,17 @@
 - Scheduler: run tasks for a weekday or a later date. A task without an
   interval runs once and is removed, the current minute is due. Log a task
   that is removed at start because its moment has passed.
+- Breaking: read schemas from the directory `schemas` itself only. A file in a
+  directory below it was ignored at the start, but came into the model after a
+  change and stayed there when the directory was removed.
 - Remove `metarhia.config` from the types. Application code never had it.
 - Remove the dependency `js-yaml`, which Impress did not use. An application
   that uses it lists it in its own `package.json`.
 - Load the other files of a directory when one file of `api`, `lib`, `db`,
   `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
+- Ignore files named `.eslint*` and all files of directories with such a name
+  also when they change while the server runs. `api` ran such a file as a unit
+  and logged it as broken, `resources` loaded it.
 - Use the highest API version with methods for unversioned calls,
   discovery and internal names as watched files disappear and return.
   Remove empty versions, signatures and units.
@@ -215,6 +242,11 @@
 - Validate server groups, queues, services, cache settings and protection
   using MetaSchema. Check provider availability, owner uniqueness and
   cross-section limits before startup.
+- Count only the groups that start a protocol provider in `thread.index`
+  and `thread.count` of its context. A redirect group that lists the protocol
+  was counted, like a member that never starts.
+- Breaking: refuse to start when a balance or redirect group lists a
+  protocol other than `http/1.1` and `h2`. Nothing served it there.
 - Add `application.worker.server` and `application.worker.owner`. A single
   application thread can own storage.
 - Add optional `config/services.js`. Check per-client limits before admission,

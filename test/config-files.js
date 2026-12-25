@@ -144,6 +144,26 @@ test('config/server.js - balance and tls rules', async () => {
   assert.ok(text.includes('application/config/server.js'), text);
 });
 
+test('config/server.js - a front group takes only HTTP', async () => {
+  const config = await loadConfig();
+  const protocols = ['http/1.1', 'stun.turn'];
+  const owners = new Map([['stun.turn', ['fixture']]]);
+  const api = { ports: [8001], protocols };
+  const check = (edge) => {
+    const server = { edge: { ports: [8000], protocols, ...edge }, api };
+    return collectConfigErrors({ ...config, server }, { owners });
+  };
+  assert.deepStrictEqual(check({}), []);
+  for (const edge of [{ redirect: 'https' }, { balance: 'api' }]) {
+    const messages = check(edge);
+    const text = messages.join('\n');
+    assert.strictEqual(messages.length, 1, text);
+    assert.ok(text.includes('take only http/1.1 and h2 in group "edge"'), text);
+  }
+  const both = { protocols: ['h2', 'http/1.1'], tls: true, balance: 'api' };
+  assert.deepStrictEqual(check(both), []);
+});
+
 test('config/server.js - domains on an unnamed protocol fails', async () => {
   const config = await loadConfig();
   config.server = {
@@ -648,6 +668,9 @@ test('config/server.js - origins holds what a browser sends', async () => {
     'https://*.example.com',
     'app://*',
     'https://пример.example',
+    'app://пример',
+    'app://chat\u200b',
+    'http\u017f://example.com',
     'https://example.com:99999',
     'http://127.1',
     'ws://example.com',
@@ -695,6 +718,11 @@ test('config/server.js - cors.origin is one exact origin or *', async () => {
     'https://a.example\r\nX-Any: 1',
     'app://a,b',
     'app://a\0b',
+    'app://пример',
+    'app://chat\u200b',
+    'http\u017f://example.com',
+    'Capacitor://localhost',
+    'capacitor://Localhost',
     'wss://example.com',
   ];
   for (const origin of invalid) {

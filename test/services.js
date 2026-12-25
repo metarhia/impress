@@ -550,24 +550,35 @@ test('shutdown continues cleanup after a transport failure', async () => {
   const closing = createClosing(async () => {
     throw failure;
   });
-  closing.console = { error: (error) => closing.stopped.push(error) };
+  closing.console = { error: (text) => closing.stopped.push(text) };
   await closing.shutdown();
-  assert.deepStrictEqual(closing.stopped, [failure, ...STOPPED]);
+  const [text, ...steps] = closing.stopped;
+  assert.ok(text.startsWith('Error: Write failed\n    at '), text);
+  assert.deepStrictEqual(steps, STOPPED);
 });
 
 test('shutdown goes on when the network fails to close', async () => {
   const closing = createClosing();
   const fail = (name) => async () => {
-    throw new Error(name);
+    throw new Error(name, { cause: new Error('Port is gone') });
   };
   const errors = [];
-  closing.console = { error: ({ message }) => errors.push(message) };
+  closing.console = {
+    error: (text) => {
+      assert.ok(text.includes('\nCause: Error: Port is gone\n'), text);
+      errors.push(text.split('\n')[0]);
+    },
+  };
   closing.listener.close = fail('listener');
   closing.server.close = fail('clients');
   closing.providers = [{ stop: fail('provider') }];
   closing.logger = { close: async () => closing.stopped.push('logger') };
   await closing.shutdown();
-  assert.deepStrictEqual(errors, ['listener', 'clients', 'provider']);
+  assert.deepStrictEqual(errors, [
+    'Error: listener',
+    'Error: clients',
+    'Error: provider',
+  ]);
   assert.deepStrictEqual(closing.stopped, [
     'domain',
     'storage',
@@ -604,8 +615,8 @@ test('shutdown runs plain stop hooks and survives errors', async () => {
     'logger',
   ]);
   assert.strictEqual(errors.length, 2);
-  assert.match(errors[0], /: sync$/);
-  assert.match(errors[1], /: async$/);
+  assert.match(errors[0], /^Failed to execute method: Error: sync\n {4}at /);
+  assert.match(errors[1], /^Failed to execute method: Error: async\n {4}at /);
 });
 
 test('shutdown - work inside the grace period completes', async () => {

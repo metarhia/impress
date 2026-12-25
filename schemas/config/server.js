@@ -29,7 +29,10 @@ const proxy = {
   validate: (value) => isSubnet(value) || 'expected an address or a subnet',
 };
 
-const ORIGIN = /^[a-z][a-z\d+.-]*:\/\/[^\s\p{Cc},/?#@*]+$/iu;
+// A header holds visible ASCII characters only, and so does what a browser
+// sends: it writes other letters of a host in Punycode
+const VISIBLE = /^[\x21-\x7e]+$/;
+const ORIGIN = /^[a-z][a-z\d+.-]*:\/\/[^,/?#@*]+$/i;
 const WEB = /^https?:/i;
 // No page with a host has such an origin. Installed applications and
 // extensions have schemes of their own
@@ -38,7 +41,8 @@ const NOT_PAGES = /^(wss?|ftp|file|blob|data|about):/i;
 // What a browser sends in Origin: scheme, host and port without a path. For
 // a site it leaves out the default port. Another entry would never match
 const isOrigin = (value) => {
-  if (!ORIGIN.test(value) || NOT_PAGES.test(value)) return false;
+  if (!VISIBLE.test(value) || !ORIGIN.test(value)) return false;
+  if (NOT_PAGES.test(value)) return false;
   if (!WEB.test(value)) return true;
   return URL.canParse(value) && new URL(value).origin === value.toLowerCase();
 };
@@ -50,7 +54,10 @@ const origin = {
 };
 
 // This one goes to the browser as it is, and is compared letter by letter
-const isExact = (value) => !WEB.test(value) || new URL(value).origin === value;
+const isExact = (value) => {
+  const exact = WEB.test(value) ? new URL(value).origin : value.toLowerCase();
+  return exact === value;
+};
 
 const corsOrigin = {
   type: 'string',
