@@ -8,7 +8,7 @@ const { MessageChannel } = require('node:worker_threads');
 const { Context, MetacomPeer } = require('metacom');
 const metautil = require('metautil');
 const { Procedure, ServiceProcedure } = require('../lib/procedure.js');
-const { Queue } = require('../lib/queue.js');
+const { createQueue } = require('../lib/queue.js');
 const { Calls } = require('../lib/calls.js');
 
 const DONE = 'success';
@@ -17,7 +17,7 @@ const NO_LIMITS = { timeout: 0, queues: [], clients: [] };
 const createApplication = (timeouts = {}) => ({
   finalization: false,
   calls: new Calls(),
-  semaphore: new Queue({ concurrency: 10, size: 0, timeout: 0 }),
+  semaphore: createQueue({ concurrency: 10, size: 0, timeout: 0 }),
   services: { clientLimits: () => [] },
   timeouts,
 });
@@ -75,6 +75,15 @@ test('a failed async validation skips the handler', async () => {
   await assert.rejects(proc.invoke({}, { value: -1 }), /Negative value/);
   await proc.invoke({}, { value: 5 });
   assert.deepStrictEqual(calls, [5]);
+});
+
+test('empty schemas of a method accept a call without data', async () => {
+  const nested = { options: {} };
+  for (const parameters of [{}, nested]) {
+    const script = () => ({ parameters, method: async () => DONE });
+    const proc = new Procedure(script, 'method', createApplication());
+    assert.strictEqual(await proc.invoke({}, parameters), DONE);
+  }
 });
 
 test('lib/procedure - should handle timeout correctly', async () => {

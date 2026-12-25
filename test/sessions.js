@@ -54,7 +54,7 @@ const setup = async (t, access = 'session') => {
 const assertReleased = () => {
   assert.strictEqual(application.calls.size, 0);
   assert.strictEqual(application.services.counts.size, 0);
-  assert.strictEqual(application.services.queues.size, 0);
+  assert.strictEqual(application.services.queues.count, 0);
   assert.strictEqual(application.semaphore.counter, queue.concurrency);
 };
 

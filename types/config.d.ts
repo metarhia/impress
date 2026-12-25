@@ -77,6 +77,7 @@ export interface NetworkConfig {
   queue: {
     concurrency: number;
     size: number;
+    // Zero refuses a call at once when all slots are busy
     timeout: number;
   };
 }

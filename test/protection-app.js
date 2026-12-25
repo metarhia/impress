@@ -5,13 +5,13 @@ const assert = require('node:assert');
 const { createHash } = require('node:crypto');
 
 const { Metacom } = require('metacom');
+const { until } = require('metautil');
 const { subtle } = globalThis.crypto;
 
 const {
   call,
   requestStop,
   result,
-  sleep,
   untilState,
   withApp,
   withClient,
@@ -183,11 +183,8 @@ const sealed = (server, client, protect = SEALED) => ({
 });
 
 const untilFailed = async (metacom) => {
-  const limit = Date.now() + 3000;
-  while (metacom.protection.endpoint.state !== 'failed') {
-    if (Date.now() > limit) throw new Error('The session did not fail');
-    await sleep(10);
-  }
+  const hasFailed = () => metacom.protection.endpoint.state === 'failed';
+  await until(hasFailed, 3000);
 };
 
 // A session that fails closes the connection, and the plain introspection

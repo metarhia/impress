@@ -162,7 +162,7 @@ test('calls app - an uncaught value of any kind is in the log', async () => {
       await call(port, 'late/fail', { kind, name, message: 'an object' });
     }
     const expected = [
-      'uncaughtException: Error: No room',
+      'uncaughtException: NotFound: No room',
       'uncaughtException: only a text',
       'uncaughtException: an object',
       'uncaughtException: [object Object]',

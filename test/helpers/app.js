@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { text } = require('node:stream/consumers');
 
-const { delay } = require('metautil');
+const metautil = require('metautil');
 const { toSection } = require('./section.js');
 
 const IMPRESS = path.join(__dirname, '..', '..', 'impress.js');
@@ -31,14 +31,13 @@ const WORKERS = { pool: 0, wait: 2000, timeout: 3000 };
 const plain = (output) => output.replace(ANSI, '');
 
 // Resolves with the first truthy answer of the probe, null when time is up
-const until = async (probe, limitMs, stepMs = 50) => {
-  const limit = Date.now() + limitMs;
-  while (Date.now() < limit) {
-    const found = await probe();
-    if (found) return found;
-    await delay(stepMs);
+const until = async (probe, limitMs, interval = 50) => {
+  try {
+    return await metautil.until(probe, limitMs, { interval });
+  } catch (error) {
+    if (error.code === 'ETIMEOUT') return null;
+    throw error;
   }
-  return null;
 };
 
 const reservePort = () =>

@@ -150,9 +150,12 @@ test('lib/static - answers byte ranges', async () => {
       const res = await get('/file.txt', { range });
       assert.strictEqual(res.status, 416, range);
     }
-    const ignored = await get('/file.txt', { range: 'bytes=abc' });
-    assert.strictEqual(ignored.status, 200);
-    assert.strictEqual(ignored.text, DIGITS);
+    for (const range of ['bytes=abc', 'bytes=0-1,4-5', 'items=0-1']) {
+      const whole = await get('/file.txt', { range });
+      assert.strictEqual(whole.status, 200, range);
+      assert.strictEqual(whole.text, DIGITS, range);
+      assert.strictEqual(whole.headers['content-range'], undefined);
+    }
   });
 });
 

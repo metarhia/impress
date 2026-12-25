@@ -15,14 +15,19 @@ HTTP and WebSocket, and validates API data and configuration with MetaSchema.
 
 ## Quick start
 
-Use Node.js 22 or later. While testing this branch, use Metacom
-[xxii-unified](https://github.com/metarhia/metacom/pull/573) from commit
-`6e70f6f` or later on both the server and the client. Impress loads the
-application's copy first. Rebuild any bundled clients.
+Use Node.js 22 or later. While testing this branch, use the latest Metacom
+[xxii-unified](https://github.com/metarhia/metacom/pull/573) on both the
+server and the client. Impress loads the application's copy first. Rebuild
+any bundled clients.
 
-This branch pins MetaSchema `123b84f` for strict records, dictionary keys
+This branch pins MetaSchema `9ca670a` for strict records, dictionary keys
 and bounded integers. The published 2.2.2 lacks these declarations.
-Once both Git revisions are available to your checkout, run
+It also needs Metautil 6 from its branch
+[shared-utilities](https://github.com/metarhia/metautil/pull/364), which is
+not published yet. All packages here share it through `overrides` of
+`package.json`. An application needs the same dependency and `overrides` in
+its own `package.json`, since npm reads them only there.
+Once the Git revisions are available to your checkout, run
 `npm ci --allow-git=root` with npm 12, followed by `npm test`.
 
 In an Impress project, put this method in `application/api/math/add.js`.
@@ -272,12 +277,13 @@ Optional `cache.js` controls the static file cache. `maxFileSize` limits the
 size of a single cached file. Larger files in `static` are read from the disk
 for each request. Files in `resources` are always loaded whole, since
 application code reads them from memory. The static reader has no aggregate
-memory cap. Static files answer byte ranges whether cached or not. They
-answer `GET` and `HEAD`, any other method gets 405. Request paths are
-decoded once, and a broken encoding is answered with 400. Links in `static`
-work as long as they lead to a file inside of `static`, which may be a link
-itself. Others are logged and answered with 404. Links in `resources` can
-lead anywhere, since only the application reads them.
+memory cap. Static files answer one byte range whether cached or not. A
+request for several ranges gets the whole file. They answer `GET` and
+`HEAD`, any other method gets 405. Request paths are decoded once, and a
+broken encoding is answered with 400. Links in `static` work as long as they
+lead to a file inside of `static`, which may be a link itself. Others are
+logged and answered with 404. Links in `resources` can lead anywhere, since
+only the application reads them.
 
 A file of `static` whose extension Impress does not know goes out as
 `application/octet-stream`, and every reply has

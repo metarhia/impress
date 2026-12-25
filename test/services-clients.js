@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { delay } = require('metautil');
-const { Queue } = require('../lib/queue.js');
+const { createQueue } = require('../lib/queue.js');
 const {
   application,
   prepare,
@@ -63,6 +63,9 @@ test('clients - mapped addresses share the IPv4 limit', () => {
   assert.strictEqual(key('0:0:0:0:0:FFFF:c000:201'), key('192.0.2.1'));
   assert.notStrictEqual(key('::ffff:192.0.2.2'), key('192.0.2.1'));
   assert.strictEqual(key('::192.0.2.1'), key('::1'));
+  // Not every interface has a name that net.isIPv6 takes
+  assert.strictEqual(key('fe80::1%docker_gwbridge'), key('fe80::2%eth0'));
+  assert.strictEqual(key(undefined), '');
 });
 
 const LEVELS = [
@@ -134,7 +137,7 @@ test('clients - calls without a client are not limited', async () => {
 const flood = async (services) => {
   prepare(services);
   const wide = { concurrency: 100, size: 100, timeout: 1000 };
-  application.semaphore = new Queue(wide);
+  application.semaphore = createQueue(wide);
   const gate = createGate();
   const run = gate.handler;
   application.register('svc', { run, quick: async () => 'quick' });

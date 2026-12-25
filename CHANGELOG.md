@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- Breaking: use Metautil 6. Application code gets it as `metarhia.metautil`:
+  `delay`, `timeout` and `timeoutify` take whole milliseconds only,
+  `Semaphore` and `Pool` have changed methods, and an `Error` or `DomainError`
+  has a `name` field of its own. It is the name of its class, stands in the log
+  instead of `Error` and appears when the error is written as JSON. See the
+  changelog of Metautil for the rest.
+- Static files: answer a request for several ranges, for a unit other than
+  `bytes` or with a malformed range with the whole file and 200. It got the
+  first range before.
+- Discovery names the arguments of a method without their default values. A
+  method whose arguments can not be read, such as with a nested pattern, a
+  rest element, a comment or an object with fields as a default, has none.
 - Describe up to 64 units in one call of `system/introspect` or
   `application.introspect`, each unit and version once. A longer list is
   answered 400.

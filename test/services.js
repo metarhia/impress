@@ -17,7 +17,7 @@ const {
 } = require('./helpers/services.js');
 
 const { delay } = require('metautil');
-const { Queue } = require('../lib/queue.js');
+const { createQueue } = require('../lib/queue.js');
 const { Procedure, ServiceProcedure } = require('../lib/procedure.js');
 const { Calls } = require('../lib/calls.js');
 const { Code } = require('../lib/code.js');
@@ -36,6 +36,16 @@ test('services - register, call, introspect and remove', async () => {
   assert.deepStrictEqual(application.introspect(['math']), {});
   assert.strictEqual(application.services.units.size, 0);
   unregister();
+});
+
+test('discovery names arguments without their defaults', () => {
+  prepare();
+  const find = async ({ text, limit = 10, tags = [] }) => [text, limit, tags];
+  const nested = async ({ page: { size } }) => size;
+  application.register('search', { find, nested });
+  const { search } = application.introspect(['search']);
+  assert.deepStrictEqual(search.find, ['text', 'limit', 'tags']);
+  assert.deepStrictEqual(search.nested, []);
 });
 
 test('discovery describes each unit and version once', () => {
@@ -65,16 +75,16 @@ test('discovery refuses a list that is too long with 400', async () => {
 
 test('discovery waits in the application queue and stops with it', async () => {
   prepare();
-  const single = new Queue({ concurrency: 1, size: 1, timeout: 1000 });
+  const single = createQueue({ concurrency: 1, size: 1, timeout: 1000 });
   application.semaphore = single;
   single.take();
   const pending = callMethod('system', 'introspect', {}, ['svc']);
-  assert.strictEqual(single.waiting.size, 1);
+  assert.strictEqual(single.pending, 1);
   const refused = assert.rejects(pending, { code: 503 });
   application.finalization = true;
   await application.calls.close();
   await refused;
-  assert.strictEqual(single.waiting.size, 0);
+  assert.strictEqual(single.pending, 0);
   single.leave();
   assert.ok(single.empty);
 });
@@ -415,7 +425,7 @@ test('services - unit and method queues bound concurrency', async () => {
   const statuses = results.map((item) => item.status);
   assert.deepStrictEqual(statuses, ['fulfilled', 'fulfilled', 'rejected']);
   assert.strictEqual(peak, 1);
-  assert.strictEqual(application.services.queues.size, 0);
+  assert.strictEqual(application.services.queues.count, 0);
   assert.strictEqual(application.semaphore.counter, queue.concurrency);
 });
 
@@ -464,7 +474,7 @@ test('services - a removed unit keeps its limit for its calls', async () => {
   assert.strictEqual(started, 3);
   assert.ok(application.getMethod('svc', '*', 'hold'));
   removeNext();
-  assert.strictEqual(queues.size, 0);
+  assert.strictEqual(queues.count, 0);
   assert.strictEqual(counts.size, 0);
 });
 
@@ -479,7 +489,7 @@ const createClosing = (drain = async () => true) => {
     finalization: false,
     calls: new Calls(),
     config: { lifecycle: { stop: 1000 }, services: { grace: 60 } },
-    semaphore: new Queue(queue),
+    semaphore: createQueue(queue),
     listener: { close: step('listener') },
     server,
     servers: [server],
@@ -636,7 +646,7 @@ test('shutdown - new calls are refused with 503', async () => {
 
 test('shutdown - a call queued before shutdown does not start', async () => {
   const closing = createClosing();
-  closing.semaphore = new Queue({ concurrency: 1, size: 1, timeout: 500 });
+  closing.semaphore = createQueue({ concurrency: 1, size: 1, timeout: 500 });
   const state = track();
   let started = 0;
   const work = async () => {
@@ -738,7 +748,7 @@ test('procedure - API files read context.signal', async () => {
   const app = {
     finalization: false,
     calls,
-    semaphore: new Queue(queue),
+    semaphore: createQueue(queue),
     services: { clientLimits: () => [] },
     timeouts: { request: 20 },
   };
@@ -764,7 +774,7 @@ test('procedure - the gate refuses calls while finalizing', async () => {
   const app = {
     config: {},
     calls: new Calls(),
-    semaphore: new Queue(queue),
+    semaphore: createQueue(queue),
     services: { clientLimits: () => [] },
     timeouts: {},
   };

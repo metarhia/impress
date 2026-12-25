@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { delay } = require('metautil');
+const { until } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
@@ -77,9 +77,8 @@ const isWritten = () => {
 const flushOutput = async () => {
   const limit = impress.config?.lifecycle.stop ?? STOP_MS;
   const deadline = impress.deadline || performance.now() + limit;
-  while (!isWritten() && performance.now() < deadline) {
-    await delay(OUTPUT_STEP_MS);
-  }
+  const left = Math.max(0, Math.floor(deadline - performance.now()));
+  await until(isWritten, left, { interval: OUTPUT_STEP_MS }).catch(() => {});
 };
 
 const exit = async (message, code) => {

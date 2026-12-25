@@ -10,7 +10,6 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { quiet } = require('./helpers/host.js');
 const { Planner } = require('../lib/planner.js');
 const { WorkerPool } = require('../lib/pool.js');
-const { Queue } = require('../lib/queue.js');
 
 const CONFIG = { concurrency: 5, size: 20, timeout: 1000 };
 const OPTIONS = { applications: new Map(), console: quiet };
@@ -64,7 +63,7 @@ for (const size of [0, 1]) {
     assert.strictEqual(second.error, null);
     assert.strictEqual(second.result, 2);
     assert.strictEqual(second.runCount, 1);
-    assert.strictEqual(planner.topics.size, 0);
+    assert.strictEqual(planner.topics.count, 0);
   });
 }
 
@@ -231,7 +230,8 @@ const MINUTE = 60 * 1000;
 // Thursday, 17 December 2026: nextEvent counts days in UTC
 const THURSDAY = Date.UTC(2026, 11, 17);
 
-// Give file operations real time to finish while the planner clock is mocked.
+// Give file operations real time to finish while the planner clock is mocked,
+// until of Metautil would wait for the mocked one
 const settle = async (check) => {
   const deadline = performance.now() + 5000;
   while (performance.now() < deadline) {
@@ -307,9 +307,9 @@ const busyPlanner = async (t, size) => {
   const now = THURSDAY + 10.5 * HOUR + MINUTE - 500;
   const state = await mockPlanner(t, now);
   const { planner } = state;
-  const queue = new Queue({ concurrency: 1, size, timeout: 1000 });
-  queue.take();
-  planner.topics.set('once', queue);
+  const options = { concurrency: 1, size, timeout: 1000 };
+  planner.topics.take('once', undefined, options);
+  const queue = planner.topics.get('once');
   const id = await planner.add({ ...once('10:30'), run: 'lib.once' });
   const task = planner.tasks.get(id);
   return { ...state, queue, id, task };
@@ -347,7 +347,7 @@ test('lib/planner - retry a one-time task after a pool timeout', async (t) => {
   assert.ok(await settle(() => !task.executing));
   assert.strictEqual(task.runCount, 0);
   assert.strictEqual(task.lastStart, 0);
-  assert.strictEqual(planner.topics.size, 0);
+  assert.strictEqual(planner.topics.count, 0);
   const file = path.join(planner.path, `${id}.json`);
   assert.strictEqual(JSON.parse(await fsp.readFile(file, 'utf8')).due, true);
   pool.add('worker');
@@ -405,9 +405,9 @@ test('lib/planner - a pool refusal skips one interval', async (t) => {
 
 test('lib/planner - a task waiting at close runs on restart', async (t) => {
   const { planner, runs, queue, id, task } = await busyPlanner(t, 1);
-  assert.ok(await settle(() => queue.waiting.size === 1));
+  assert.ok(await settle(() => queue.pending === 1));
   planner.close();
-  queue.leave();
+  planner.topics.leave('once');
   assert.ok(await settle(() => !task.executing));
   assert.deepStrictEqual(runs, []);
   assert.strictEqual(task.runCount, 0);
@@ -420,12 +420,12 @@ test('lib/planner - a task waiting at close runs on restart', async (t) => {
 for (const size of [0, 1]) {
   const reason = size ? 'timeout' : 'full queue';
   test(`lib/planner - retry a one-time task after a ${reason}`, async (t) => {
-    const { planner, runs, queue, task, errors } = await busyPlanner(t, size);
+    const { planner, runs, task, errors } = await busyPlanner(t, size);
     if (size) t.mock.timers.tick(1000);
     assert.ok(await settle(() => task?.timer));
     assert.match(errors[0], size ? /timeout/ : /queue is full/);
     assert.strictEqual(task.runCount, 0);
-    queue.leave();
+    planner.topics.leave('once');
     t.mock.timers.tick(999);
     assert.deepStrictEqual(runs, []);
     t.mock.timers.tick(1);
@@ -437,10 +437,10 @@ for (const size of [0, 1]) {
 }
 
 test('lib/planner - a refused task survives a restart', async (t) => {
-  const { planner, runs, queue, id } = await busyPlanner(t, 0);
+  const { planner, runs, id } = await busyPlanner(t, 0);
   assert.ok(await settle(() => planner.tasks.get(id)?.timer));
   planner.close();
-  queue.leave();
+  planner.topics.leave('once');
   t.mock.timers.tick(HOUR);
   assert.deepStrictEqual(runs, []);
   assert.deepStrictEqual(await reopen(planner.path), [id]);
@@ -463,20 +463,20 @@ test('lib/planner - a failed due update leaves the task intact', async (t) => {
 test('lib/planner - close saves a task before a place is free', async (t) => {
   const { planner, queue, id } = await busyPlanner(t, 1);
   await planner.close();
-  assert.strictEqual(queue.waiting.size, 1);
+  assert.strictEqual(queue.pending, 1);
   t.mock.timers.tick(HOUR);
   assert.deepStrictEqual(await reopen(planner.path), [id]);
 });
 
 test('lib/planner - a removed waiter gives its place back', async (t) => {
   const { planner, runs, queue, id, task } = await busyPlanner(t, 1);
-  assert.ok(await settle(() => queue.waiting.size === 1));
+  assert.ok(await settle(() => queue.pending === 1));
   await planner.remove(id);
-  queue.leave();
+  planner.topics.leave('once');
   assert.ok(await settle(() => !task.executing));
   assert.deepStrictEqual(runs, []);
   assert.ok(queue.empty);
-  assert.strictEqual(planner.topics.size, 0);
+  assert.strictEqual(planner.topics.count, 0);
   assert.ok(await isEmpty(planner.path));
 });
 
