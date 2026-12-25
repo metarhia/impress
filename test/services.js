@@ -571,7 +571,7 @@ test('shutdown goes on when the network fails to close', async () => {
   };
   closing.listener.close = fail('listener');
   closing.server.close = fail('clients');
-  closing.providers = [{ stop: fail('provider') }];
+  closing.providers = new Map([['x', { stop: fail('provider') }]]);
   closing.logger = { close: async () => closing.stopped.push('logger') };
   await closing.shutdown();
   assert.deepStrictEqual(errors, [

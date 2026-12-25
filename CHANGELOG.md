@@ -265,6 +265,9 @@
   was counted, like a member that never starts.
 - Breaking: refuse to start when a balance or redirect group lists a
   protocol other than `http/1.1` and `h2`. Nothing served it there.
+- Add `application.callProviders({ name, method, args })`, which calls a method
+  of a protocol provider in all threads that run it. The last `args` of each
+  method are kept, and a thread that starts gets them before it opens its ports.
 - Load only the packages of Metarhia in threads that redirect or run a
   protocol provider. Name a package that can not be loaded once.
 - Add `application.worker.server` and `application.worker.owner`. A single

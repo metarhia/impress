@@ -641,9 +641,10 @@ lost reply counts as a run.
 Every thread talks to the main thread over its own metacom link: a
 `MetacomPeer` on a MessagePort, where packets travel as objects. The main
 thread serves `thread` (start and test exit), `planner` (scheduler tasks),
-and `pool` (`application.invoke`, routed to a pool worker and released when
-the call settles); threads serve `thread/stop` and, with application code,
-`pool/run` and `pool/idle`. A job that ignores its signal outlives its
+`pool` (`application.invoke`, routed to a pool worker and released when the
+call settles) and `provider` (`application.callProviders`); threads serve
+`thread/stop`, with application code `pool/run` and `pool/idle`, and with a
+protocol provider `provider/call`. A job that ignores its signal outlives its
 reply, so it holds its worker until `pool/idle` tells that it has ended, or
 the worker has been replaced. A `thread/ready` event tells threads that all
 of them started, and application code gets it as the `ready` event of
@@ -682,6 +683,58 @@ it.
 A thread that only redirects or runs a protocol provider loads the packages of
 Metarhia and none of the other dependencies of the application. A provider loads
 its own.
+
+### Calls to protocol providers
+
+A protocol provider, such as a TURN server, runs in the threads of the groups
+that list its protocol. Any thread with application code can call a method of
+its handler, the object that `start` of the provider has returned:
+
+```js
+await application.callProviders({
+  name: 'metaice', // the package, a dependency with `metarhia.protocols`
+  method: 'revoke',
+  args: revocations,
+});
+```
+
+- The method gets `args` as its only argument in every thread that runs the
+  provider. The call resolves when all of them have run it, a promise that it
+  returns included. What it returns is dropped.
+- The main thread keeps the last `args` for each application, provider and
+  method, and a thread that starts or restarts gets them before it opens its
+  ports. So always pass the whole state, such as the full list, and not only
+  what has changed. Nothing is kept after the application has stopped, and the
+  application gives the state again after a start.
+- A call goes to all threads at once, so a slow or blocked thread does not delay
+  the others. Each thread runs the calls to one provider one after another, in
+  the order in which they reached the main thread, and an older value never ends
+  up over a newer one, also when the method is asynchronous.
+- `args` are data that `v8.serialize` takes, at most 32 MiB of it. A list of
+  100000 entries with a name of 64 characters and a time has 9 MB.
+- It rejects with the code `EPROVIDER` when `package.json` lists no such
+  provider, when its handler has no own function of this name, when `args` are
+  too large and when a handler throws, with its message. `connection`,
+  `datagram` and `stop` can not be called.
+- A value that a thread has refused is not kept. The other threads that took it
+  hold it until the next call, and a thread that starts gets the value before.
+  So make a call with a good value after a refusal.
+- It rejects with `ETIMEOUT` when a thread has not answered in 10 seconds. The
+  value is kept then, as nobody has refused it, and the thread still runs the
+  call when it can. A method that never ends holds back all later calls in its
+  thread, and each of them ends with `ETIMEOUT`. A thread that ends during the
+  call does not fail it.
+- The call resolves when no thread of the provider runs, and nobody has checked
+  its `args` then. The next thread that starts keeps its ports closed until its
+  handler has run them. If the handler refuses them, the thread ends like one
+  that fails to start: with the server at its start, later again and again, with
+  a pause of a second, until a call brings `args` that the handler takes.
+- An older version of a provider can lack the method. Each call rejects with
+  `EPROVIDER` then, nothing is kept and the provider goes on without it, so
+  treat this as an error of the application. The methods are known from the
+  first start of the provider on, also while none of its threads runs. A call
+  before that resolves unchecked, and the thread that lacks the method ends with
+  the reason in the log, which stops the start of the server.
 
 ## TODO list
 
