@@ -135,6 +135,85 @@ test('restart app - the sandbox application emits ready', async () => {
   });
 });
 
+const LEAVE = {
+  'api/thread/leave.js': publicMethod(`
+    setTimeout(() => process.exit(0), 20);
+    return 'leave';
+  `),
+};
+
+const writeTwoThreads = async (files) => {
+  const first = await app.reservePort();
+  const second = await app.reservePort();
+  const group = app.httpGroup(0, { ports: [first, second] });
+  const server = { 'config/server.js': toSection(group) };
+  const dir = await app.writeApp({ ...server, ...BOOT, ...LEAVE, ...files });
+  return { dir, first, second };
+};
+
+const isServed = async (port) => {
+  const reply = await answer(port, 'crash/ping');
+  return reply === 'pong';
+};
+
+// The thread ends with code 0 and serves again after a new start
+const leave = async (port, running) => {
+  await call(port, 'thread/leave');
+  const text = /Worker \d ended with code 0 and is started again/;
+  const isLogged = () => text.test(app.plain(running.state.output));
+  assert.ok(await app.until(isLogged, 3000), running.state.output);
+  const isBack = () => isServed(port);
+  assert.ok(await app.until(isBack, 8000), running.state.output);
+};
+
+test('restart app - a thread that ends with code 0 is replaced', async () => {
+  const { dir, first, second } = await writeTwoThreads({});
+  const run = async (running) => {
+    const isReady = (count) => async () =>
+      (await readLines(dir, 'ready.txt')).length === count;
+    assert.ok(await app.until(isReady(2), 3000), running.state.output);
+    await leave(first, running);
+    // The new thread still learns that the application runs
+    assert.ok(await app.until(isReady(3), 3000), running.state.output);
+    assert.ok(await isServed(second));
+  };
+  await app.useApp(dir, run, { limitMs: LIMIT_MS });
+});
+
+const LEFT = 'restart app - a replaced thread fails no later start';
+test(LEFT, async () => {
+  const lifecycle = { start: 4000, stop: 1000, watch: 100, test: 10000 };
+  const { dir, first, second } = await writeTwoThreads({
+    '.applications': '.\nother\n',
+    'config/lifecycle.js': toSection(lifecycle),
+    'other/lib/boot/start.js': `async () => {
+      const file = node.path.join(process.cwd(), 'go.txt');
+      while (!node.fs.existsSync(file)) await metarhia.metautil.delay(20);
+    };`,
+  });
+  let running = null;
+  try {
+    await app.addPoolApp(dir, 'other');
+    running = app.spawnApp(dir);
+    const { state } = running;
+    // Only the first application can have started
+    const hasStarted = () => state.output.includes('App started');
+    assert.ok(await app.until(hasStarted, 3000, 20), state.output);
+    await leave(first, running);
+    await fsp.writeFile(path.join(dir, 'go.txt'), '');
+    // The start timeout passes while every application has started
+    const hasEnded = () => state.exit !== null;
+    const ended = await app.until(hasEnded, lifecycle.start + 500);
+    const output = app.plain(state.output);
+    assert.strictEqual(ended, null, output);
+    assert.doesNotMatch(output, /Initialization timeout/);
+    assert.ok(await isServed(second), output);
+  } finally {
+    if (running) await app.stopApp(running);
+    await removeDir(dir);
+  }
+});
+
 // Jobs of the pool under the rules of calls
 const JOBS = {
   'lib/jobs.js': `({

@@ -25,10 +25,13 @@ test('lib/deps - should have correct dependencies structure', async () => {
   assert.strictEqual(deps.notLoaded instanceof Set, true);
 });
 
-// Threads with code of the application, as the main thread describes them
+// A thread with the application and one that only redirects, as the main
+// thread describes them
 const THREADS = [
   [{ kind: 'server', thread: { application: true } }, 'ready'],
   [{ kind: 'worker', thread: null }, 'ready'],
+  [{ kind: 'server', thread: { application: false } }, 'none'],
+  [{ kind: 'balancer', thread: { application: false } }, 'none'],
 ];
 
 const readPackages = (dir, workerData) =>
@@ -46,7 +49,7 @@ const readPackages = (dir, workerData) =>
     worker.once('error', reject);
   });
 
-test('lib/deps - packages of the application load as npm', async () => {
+test('lib/deps - packages load only beside the application', async () => {
   const dir = await makeDir();
   try {
     await writeFiles(dir, {

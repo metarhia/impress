@@ -86,6 +86,16 @@ const writeApp = async (files, pkg = {}) => {
   return dir;
 };
 
+// Another application in the directory, with one thread of the pool only
+const addPoolApp = async (dir, name) => {
+  const config = path.join(dir, name, 'config');
+  await fsp.cp(path.join(dir, 'config'), config, { recursive: true });
+  await writeFiles(config, {
+    'server.js': toSection({}),
+    'workers.js': toSection({ ...WORKERS, pool: 1 }),
+  });
+};
+
 // flags: options of Node.js, the threads inherit them
 const spawnApp = (dir, mode = 'prod', flags = []) => {
   const env = { ...process.env, MODE: mode, NODE_TEST_CONTEXT: undefined };
@@ -190,6 +200,7 @@ module.exports = {
   reservePort,
   httpGroup,
   writeApp,
+  addPoolApp,
   spawnApp,
   requestStop,
   exited,

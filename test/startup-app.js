@@ -109,6 +109,25 @@ test('startup app - discovery reads signatures by itself', async () => {
   });
 });
 
+test('startup app - a missing package is named once', async () => {
+  const ports = [await app.reservePort(), await app.reservePort()];
+  const host = '127.0.0.1';
+  const protocols = ['http/1.1'];
+  const redirect = { host, ports: [ports[0]], protocols, redirect: 'https' };
+  const api = { host, ports: [ports[1]], protocols };
+  const files = {
+    'config/server.js': toSection({ redirect, api }),
+    'config/workers.js': toSection({ ...app.WORKERS, pool: 1 }),
+  };
+  const pkg = { dependencies: { 'absent-package': '1.0.0' } };
+  const dir = await app.writeApp(files, pkg);
+  const { code, output } = await app.runToExit(dir, 20000);
+  assert.strictEqual(code, 1, output);
+  const named = output.split('Can not load modules:').length - 1;
+  assert.strictEqual(named, 1, output);
+  assert.ok(output.includes('- absent-package: Error: '), output);
+});
+
 test('startup app - one start reports every broken file', async () => {
   const { dir } = await writeApp({
     'lib/one.js': `(() => { throw new Error('First cause'); })()`,
@@ -122,6 +141,96 @@ test('startup app - one start reports every broken file', async () => {
     assert.ok(output.includes(`${cause} cause`), output);
   }
   assert.ok(!output.includes('Hook has run'), output);
+});
+
+for (const [name, folder] of [
+  ['the first', '.'],
+  ['another', 'other'],
+]) {
+  test(`startup app - ${name} broken configuration has one error`, async () => {
+    const { dir } = await writeApp({
+      '.applications': '.\nother\n',
+      [`${folder}/config/log.js`]: '({ keepDays: ',
+    });
+    const { code, output } = await app.runToExit(dir, 20000);
+    assert.strictEqual(code, 1, output);
+    const config = path.join(dir, folder, 'config');
+    const reason = `Can not read configuration: ${config}`;
+    assert.ok(output.includes(reason), output);
+    assert.ok(!output.includes('TypeError'), output);
+    // Told before the shutdown of the threads that run
+    const beforeStop = output.split('Graceful shutdown')[0];
+    assert.ok(beforeStop.includes(reason), output);
+  });
+}
+
+// The first application runs when the start of the other one fails
+const RUNNING = {
+  '.applications': '.\nother\n',
+  'lib/storage/start.js': `async () => {
+    const file = node.path.join(process.cwd(), 'ready.txt');
+    application.once('ready', () => node.fs.writeFileSync(file, ''));
+  };`,
+  'lib/storage/stop.js': `async () => {
+    await metarhia.metautil.delay(200);
+    console.info('Storage is closed');
+  };`,
+};
+
+const FAILURES = [
+  [
+    'a failed hook',
+    `throw new Error('Failed', { cause: new Error('On purpose') });`,
+    /Failed to execute method: Error: Failed\n[^]*Cause: Error: On purpose\n/,
+  ],
+  [
+    'a hook that never ends',
+    'await new Promise(() => {});',
+    /Initialization timeout: 4000 ms are over, not started: \S+other\n/,
+  ],
+];
+
+for (const [name, end, reason] of FAILURES) {
+  test(`startup app - ${name} stops the threads that run`, async () => {
+    const lifecycle = { start: 4000, stop: 5000, watch: 100, test: 10000 };
+    const { dir } = await writeApp({
+      ...RUNNING,
+      'config/lifecycle.js': toSection(lifecycle),
+      'other/lib/boot/start.js': `async () => {
+        const file = node.path.join(process.cwd(), 'ready.txt');
+        while (!node.fs.existsSync(file)) await metarhia.metautil.delay(20);
+        ${end}
+      };`,
+    });
+    await app.addPoolApp(dir, 'other');
+    const { code, output } = await app.runToExit(dir, 20000);
+    assert.strictEqual(code, 1, output);
+    assert.ok(output.includes('Storage is closed'), output);
+    assert.ok(output.includes('Can not start Application server'), output);
+    assert.doesNotMatch(output, /graceful shutdown timeout|stopped by/);
+    assert.match(output, reason);
+    // A failed hook is logged once
+    assert.ok(output.split('Error: Failed').length <= 2, output);
+  });
+}
+
+test('startup app - a failed start never tells it has started', async () => {
+  const { dir } = await writeApp({
+    'config/workers.js': toSection({ ...app.WORKERS, pool: 2 }),
+    'lib/boot/start.js': `async () => {
+      await metarhia.metautil.delay(200);
+      if (application.worker.id === 'W1') throw new Error('Failed');
+      application.once('ready', () => console.info('Got ready'));
+      await metarhia.metautil.delay(500);
+    };`,
+    'lib/boot/stop.js': `async () => {
+      if (application.worker.id === 'W1') return;
+      await metarhia.metautil.delay(1000);
+    };`,
+  });
+  const { code, output } = await app.runToExit(dir, 20000);
+  assert.strictEqual(code, 1, output);
+  assert.doesNotMatch(output, /App started|Got ready/);
 });
 
 test('startup app - a broken method is absent, the rest works', async () => {

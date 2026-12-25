@@ -662,10 +662,18 @@ a listener or a protocol provider that fails to close.
 
 The first application's `lifecycle.start` limits the time for all
 applications in `.applications` to start. A timeout or a thread failure
-before its application is ready ends startup with code 1. Once its own
-application is ready, a thread that exits with an error is started again,
-even while other applications are starting. If the thread ran for less
-than a second, Impress waits one second before restarting it.
+before its application is ready ends startup with code 1. The threads that
+run by then stop as after a signal: their `stop` hooks run and
+`lifecycle.stop` limits the time. Once its own application is ready, a
+thread that ends is started again with a line in the log, whatever its exit
+code and even while other applications are starting. So `process.exit()` in the
+code of an application replaces its thread and does not stop the server. If the
+thread ran for less than a second, Impress waits one second before restarting
+it.
+
+A thread that only redirects or runs a protocol provider loads the packages of
+Metarhia and none of the other dependencies of the application. A provider loads
+its own.
 
 ## TODO list
 

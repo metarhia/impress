@@ -39,11 +39,15 @@ const impress = {
   finalization: false,
   initialization: true,
   stopping: false,
+  // The reason why the start has failed
+  failure: '',
   console,
   applications: new Map(),
   loaded: false,
   lastWorkerId: 0,
   outputs: new Set(),
+  // Modules that threads could not load, each is logged once
+  missing: new Set(),
   deadline: 0,
   startTimer: null,
 };
@@ -90,30 +94,15 @@ const exit = async (message, code) => {
   process.exit(code);
 };
 
-const logError = (type) => (caught) => {
-  const error = caught ?? new Error('Unknown');
-  const isWarning = type === 'warning';
-  // Node.js makes warnings, any other value can come from a client
-  if (isWarning && error.name === 'ExperimentalWarning') return;
-  impress.console.error(`${type}: ${errorToLog(error)}`);
-  if (isWarning) return;
-  if (impress.initialization) exit('Can not start Application server', 1);
-};
-
-// Tasks start when every application has started
-const openPlanner = () => {
-  if (!impress.loaded || impress.stopping) return;
-  for (const app of impress.applications.values()) {
-    if (app.ready !== app.threads.size) return;
-  }
-  clearTimeout(impress.startTimer);
-  impress.initialization = false;
-  impress.planner.open();
+const hasThreads = () => {
+  const applications = [...impress.applications.values()];
+  return applications.some((app) => app.threads.size > 0);
 };
 
 const stop = async (signal = 'SIGINT', code = 0) => {
   impress.stopping = true;
   impress.deadline = performance.now() + impress.config.lifecycle.stop;
+  clearTimeout(impress.startTimer);
   const saved = impress.planner?.close();
   const portsClosed = new Promise((resolve) => {
     impress.console.info('Graceful shutdown in worker 0');
@@ -134,22 +123,73 @@ const stop = async (signal = 'SIGINT', code = 0) => {
     }
   }
   await portsClosed;
+  if (impress.failure) return void exit(impress.failure, 1);
   exit(`Application server stopped by ${signal}`, code);
+};
+
+// Threads that run when a start fails end like after a signal, so their
+// stop hooks can close what they hold
+const failStart = (message) => {
+  const { stopping } = impress;
+  impress.stopping = true;
+  impress.failure ||= message;
+  if (!hasThreads()) return void exit(impress.failure, 1);
+  if (!stopping) stop();
+};
+
+const logError = (type) => (caught) => {
+  const error = caught ?? new Error('Unknown');
+  const isWarning = type === 'warning';
+  // Node.js makes warnings, any other value can come from a client
+  if (isWarning && error.name === 'ExperimentalWarning') return;
+  impress.console.error(`${type}: ${errorToLog(error)}`);
+  if (isWarning) return;
+  if (impress.initialization) failStart('Can not start Application server');
+};
+
+// The limit of the first application holds for all of them
+const failLateStart = (limit) => {
+  const applications = [...impress.applications.values()];
+  const late = applications.filter((app) => !app.started);
+  const names = late.map((app) => app.path).join(', ');
+  const reason = `${limit} ms are over, not started: ${names}`;
+  impress.console.error(`Initialization timeout: ${reason}`);
+  failStart('Can not start Application server');
+};
+
+// Tasks start when every application has started
+const openPlanner = () => {
+  if (!impress.loaded || impress.stopping) return;
+  for (const app of impress.applications.values()) {
+    if (!app.started) return;
+  }
+  clearTimeout(impress.startTimer);
+  impress.initialization = false;
+  impress.planner.open();
 };
 
 const threadUnits = (app, worker, kind) => ({
   thread: {
     started: async () => {
       if (kind === 'worker') app.pool.add(worker);
+      // Threads that end after a failed start never serve
+      if (impress.failure) return;
       // A thread started again after a failure joins threads that run
-      if (app.ready === app.threads.size) {
+      if (app.started) {
         return void app.links.get(worker)?.send('thread', 'ready', {});
       }
       app.ready++;
       if (app.threads.size !== app.ready) return;
+      app.started = true;
       impress.console.info(`App started: ${app.path}`);
       for (const link of app.links.values()) link.send('thread', 'ready', {});
       openPlanner();
+    },
+    missing: (modules) => {
+      const added = modules.filter((text) => !impress.missing.has(text));
+      if (added.length === 0) return;
+      for (const text of added) impress.missing.add(text);
+      impress.console.error(`Can not load modules:\n${added.join('\n')}`);
     },
     // The reply does not wait for the shutdown
     terminate: async ({ code }) => void stop('TERMINATE', code),
@@ -168,7 +208,7 @@ const removeThread = (app, id) => {
   app.threads.delete(id);
   if (app.threads.size > 0) return;
   impress.applications.delete(app.path);
-  if (impress.applications.size === 0) impress.close();
+  if (!hasThreads()) impress.close();
 };
 
 const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
@@ -181,6 +221,8 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   const options = { trackUnmanagedFds, workerData, execArgv, transferList };
   const startedAt = performance.now();
   const worker = new Worker(WORKER_PATH, options);
+  // It is gone after the exit
+  const { threadId } = worker;
   impress.outputs.add(worker.stdout);
   impress.outputs.add(worker.stderr);
   const link = new MetacomPeer({ port: port1 });
@@ -203,14 +245,17 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
     impress.console.error(errorToLog(error));
   });
 
-  // A thread that fails is started again, after a pause if it failed
-  // at once, so a lasting cause does not restart it in a tight loop
+  // A thread that ends by itself is started again, whatever its code, after
+  // a pause if it ended at once: a lasting cause makes no tight loop
   worker.on('exit', (code) => {
     link.close();
-    if (impress.initialization && app.ready !== app.threads.size) {
-      return void exit('Can not start Application server', 1);
+    if (impress.initialization && !app.started) {
+      removeThread(app, id);
+      return void failStart('Can not start Application server');
     }
-    if (code === 0 || impress.stopping) return void removeThread(app, id);
+    if (impress.stopping) return void removeThread(app, id);
+    const end = `Worker ${threadId} ended with code ${code}`;
+    impress.console.warn(`${end} and is started again`);
     const lifetime = performance.now() - startedAt;
     const delay = lifetime < RESTART_MS ? RESTART_MS : 0;
     setTimeout(() => {
@@ -220,13 +265,13 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   });
 };
 
-const validateConfig = async (config, discovered) => {
+const validateConfig = (config, discovered) => {
   const messages = collectConfigErrors(config, discovered);
   for (let i = 0; i < messages.length; i++) {
     impress.console.error(messages[i]);
   }
   if (messages.length > 0) {
-    await exit('Application server configuration is invalid', 1);
+    failStart('Application server configuration is invalid');
   }
 };
 
@@ -235,14 +280,18 @@ const loadApplication = async (dir, master, discovered) => {
   const configPath = path.join(dir, 'config');
   const config = await new Config(configPath, CFG_OPTIONS).catch((error) => {
     const { stack } = error;
-    exit(`Can not read configuration: ${configPath}\n${stack}`, 1);
+    const reason = `Can not read configuration: ${configPath}\n${stack}`;
+    // The shutdown can take long, so the log tells the reason before it
+    impress.console.info(reason);
+    failStart('Application server configuration is invalid');
+    return null;
   });
-  await validateConfig(config, discovered);
+  if (config) validateConfig(config, discovered);
+  // No threads are added to those that end
+  if (impress.stopping) return;
   if (master) {
-    impress.startTimer = setTimeout(
-      logError('Initialization timeout'),
-      config.lifecycle.start,
-    );
+    const limit = config.lifecycle.start;
+    impress.startTimer = setTimeout(failLateStart, limit, limit);
     const logger = await new Logger({ ...LOG_OPTIONS, ...config.log });
     logger.on('error', logError('Logger'));
     if (logger.active) impress.console = logger.console;
@@ -258,8 +307,16 @@ const loadApplication = async (dir, master, discovered) => {
   const threads = new Set();
   const pool = new WorkerPool({ size: workers.pool, timeout: workers.wait });
   const links = new Map();
-  const app = { path: dir, config, threads, pool, links, ready: 0 };
   const known = discovered.providers;
+  const app = {
+    path: dir,
+    config,
+    threads,
+    pool,
+    links,
+    ready: 0,
+    started: false,
+  };
   const planned = planThreads(config.server, config.network, known);
   for (let i = 0; i < planned.length; i++) {
     const thread = planned[i];
@@ -268,6 +325,8 @@ const loadApplication = async (dir, master, discovered) => {
     await startWorker(app, kind, thread);
   }
   for (let i = 0; i < workers.pool; i++) await startWorker(app, 'worker', null);
+  // Without threads there is nothing to wait for
+  if (threads.size === 0) app.started = true;
   impress.applications.set(dir, app);
 };
 
@@ -287,6 +346,7 @@ const loadApplications = async () => {
     const dir = applications[i];
     const location = path.isAbsolute(dir) ? dir : path.join(PATH, dir);
     await loadApplication(location, i === 0, discovered);
+    if (impress.stopping) return;
   }
 };
 

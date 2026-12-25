@@ -96,6 +96,8 @@
   `start` and `stop` hooks, steps of the shutdown, certificates and files of
   tasks. The cause of a failed hook was missing, and a failed `start` hook was
   logged twice.
+- Name the applications that have not started when `lifecycle.start` is over.
+  The log had `Initialization timeout: Error: Unknown`.
 - Check the session of a call again after it has waited in a queue or for
   the guard. A call whose session was deleted, has expired or was replaced
   on its connection gets 403, and a newer session of the connection stays.
@@ -138,6 +140,12 @@
   `application.invoke` rejects with `ENOTHREAD`.
 - Apply the startup timeout to all applications. Once an application is
   ready, its workers restart on failure while others are still starting.
+- Stop the threads that run when the start of an application fails, as after
+  a signal, before the server ends with code 1. Their `stop` hooks did not
+  run, and they served until the end of `lifecycle.stop`. A signal during the
+  start no longer ends the process before all threads have stopped.
+- Log only the reason when the configuration of an application can not be
+  read. A `TypeError` of the start followed it in the log.
 - Write the last lines of the main thread and of the threads before the
   exit also when the reader of stdout or stderr is slow, as long as the
   `lifecycle.stop` of the shutdown allows. Lines past the buffer of a pipe
@@ -186,6 +194,11 @@
 - Restart a thread that exits with an error also when its restart failed,
   after a pause of one second if it ran for less. A thread that fails to
   start exits with code 1. Shutdown no longer restarts threads.
+- Breaking: start a thread again that ends with code 0 outside of a shutdown,
+  like a failed one, and log each end of a thread with its code. Its ports
+  refused connections until the server was restarted, and the server ended with
+  `Initialization timeout` when another application was still starting. So
+  `process.exit()` in application code no longer stops the server.
 - Run jobs of `application.invoke` and the scheduler under the rules of
   calls: `handler(args, context)` gets `context.signal`, shutdown refuses
   new jobs and gives running ones the `grace`, and synchronous functions
@@ -247,6 +260,8 @@
   was counted, like a member that never starts.
 - Breaking: refuse to start when a balance or redirect group lists a
   protocol other than `http/1.1` and `h2`. Nothing served it there.
+- Load only the packages of Metarhia in threads that redirect or run a
+  protocol provider. Name a package that can not be loaded once.
 - Add `application.worker.server` and `application.worker.owner`. A single
   application thread can own storage.
 - Add optional `config/services.js`. Check per-client limits before admission,
