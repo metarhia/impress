@@ -113,6 +113,42 @@ entry may be an array of ports. `protocols` are ALPN ids. `http/1.1` and `h2`
 come from metacom. Other protocols come from a dependency `metarhia.protocols`
 field. `balance` and `redirect` are group fields.
 
+`maxPipelined` of the group is a limit of Impress itself: how many requests
+for static files one HTTP/1 connection may have without a whole reply, 16 by
+default and at least 2. One more closes the connection. Browsers and proxies
+send the next request after the reply, only a client that sends several ahead
+can meet it.
+
+`timeouts.send` of the group, or of `network.js` for all groups, ends an
+HTTP/1 connection or an HTTP/2 stream that takes nothing of its replies with
+static files for so many milliseconds, at the latest after the double. It is
+30000 by default, and 0 switches it off. A slow reader that goes on is not
+ended. A browser asks for the rest of a download that was paused for longer
+with a range. A method called ahead on the same HTTP/1 connection as a file
+has to answer within this time too.
+
+Optional `cache.js` controls the static file cache. `maxFileSize` limits the
+size of a single cached file. Larger files in `static` are read from the disk
+for each request. Files in `resources` are always loaded whole, since
+application code reads them from memory. The static reader has no aggregate
+memory cap. Static files answer one byte range whether cached or not. A
+request for several ranges gets the whole file. They answer `GET` and
+`HEAD`, any other method gets 405. Request paths are decoded once, and a
+broken encoding is answered with 400. Links in `static` work as long as they
+lead to a file inside of `static`, which may be a link itself. Others are
+logged and answered with 404. Links in `resources` can lead anywhere, since
+only the application reads them.
+
+A file of `static` whose extension Impress does not know goes out as
+`application/octet-stream`, and every reply has
+`X-Content-Type-Options: nosniff`. Files and directories with a name that
+begins with a dot are not served and answered with 404. The exceptions are
+the directory `.well-known` and the pages that Impress answers with:
+`.virtual.html` for the paths of a directory without a file, and pages of a
+status, such as `.404.html`, of the nearest directory above the path that
+has one. These are served by their own name too. A link shows what it leads to
+inside of `static`, names that begin with a dot included.
+
 ## Threads
 
 Every thread talks to the main thread over its own metacom link: a

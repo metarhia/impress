@@ -11,9 +11,26 @@
   has a `name` field of its own. It is the name of its class, stands in the log
   instead of `Error` and appears when the error is written as JSON. See the
   changelog of Metautil for the rest.
+- Static files: answer a request for several ranges, for a unit other than
+  `bytes` or with a malformed range with the whole file and 200. It got the
+  first range before.
 - Log one warning at the start for a Metautil or Metacom that the application
   has beside that of Impress, with both versions, their places and the entry of
   `overrides` that leaves one copy.
+- Static files: answer `HEAD` with the headers of the whole file and without
+  reading it, and methods other than `GET` and `HEAD` with 405. Take the
+  length and the place of a file over `cache.maxFileSize` from the disk for
+  each request. End the connection when such a file is cut during its
+  download, and close the file when its connection or its HTTP/2 stream has
+  ended in any way.
+- Static files: end an HTTP/1 connection or an HTTP/2 stream that takes
+  nothing of its replies for `timeouts.send` of the server group or of
+  `network.js`, 30000 ms by default, and at the latest after the double. Zero
+  switches it off. A reply that nobody read waited without a limit and kept
+  its file open.
+- Close an HTTP/1 connection that has more than `maxPipelined` requests for
+  static files without a whole reply, 16 by default and at least 2, a field of
+  a server group.
 - Breaking: refuse to start when `cors.origin` of a server group is neither
   `'*'` nor one origin as a browser sends it, in lower case and without a path
   or a default port. An empty text admitted every page before.
@@ -21,6 +38,16 @@
   and `cors.origin`, and a `cors.origin` with an own scheme that is not in
   lower case. No API call over HTTP got a reply when `cors.origin` had such a
   character.
+- Breaking: serve files of `static` with an unknown extension as
+  `application/octet-stream` and not as `text/html`, and send
+  `X-Content-Type-Options: nosniff` with every static reply. Add the types of
+  `jpeg`, `ogg` and `webmanifest`.
+- Breaking: answer 404 for files and directories of `static` with a name that
+  begins with a dot, except `.well-known` and pages like `.404.html` and
+  `.virtual.html`.
+- Static files: answer a missing file with the `.404.html` of the nearest
+  directory above it, as a hidden file is answered. It got the page of the
+  root of `static`.
 - Breaking: a job of `application.invoke` or the scheduler names a function in
   `lib`, `domain`, `db`, `bus` or `api` that is an own property of its module,
   and its `args` are an object. Other names, such as `node.os.hostname`, are
@@ -36,6 +63,8 @@
 - Start an exclusive job only when the shared jobs of its worker have ended,
   and no other job beside it. A shared job that outlives its timeout also
   holds its worker.
+- Breaking: serve a link in `static` only if it leads to a file inside of
+  `static`. `resources` can still have links to other places.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
 - Breaking: remove the settings that nothing read: `sid`, `regenerate`,
@@ -57,6 +86,9 @@
 - Ignore files named `.eslint*` and all files of directories with such a name
   also when they change while the server runs. `api` ran such a file as a unit
   and logged it as broken, `resources` loaded it.
+- Static files: answer byte ranges of cached files, send `Content-Length`
+  and `Accept-Ranges` for files read from the disk, decode request paths
+  and answer 400 for a broken encoding. Remove the unused compression.
 - Keep an exclusive pool worker until a job that outlived its timeout has
   ended or the worker was replaced.
 - Validate server groups, queues, services, cache settings and protection
@@ -77,6 +109,14 @@
   path; those signals terminate the process without running handlers
 - Index IP addresses from a certificate, and apply certificate folders in
   sorted order so one name keeps a stable certificate
+- Close the file when a client aborts a download. Load each certificate
+  folder once. Pool workers no longer load `static` and `cert`
+- Security: `GET /../static-private/file` no longer reaches directories whose
+  name starts with `static`. On Windows the check covers backslashes too
+- Serve static files whose path only starts with `/api`, e.g. `/apidocs.html`.
+  Support suffix and single byte ranges, limit a range to the file size and
+  keep the content type in partial replies. Answer `.404.html`,
+  `.virtual.html` and `index.html` files larger than `cache.maxFileSize`
 - Replace a crashed pool worker in the pool. Return the worker after a shared
   call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Give application code the loaded `schemas` instead of `null`. Keep the model

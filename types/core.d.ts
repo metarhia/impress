@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export * from './procedure';
 
@@ -34,10 +35,9 @@ export interface Static {
   name: string;
   path: string;
   files: Map<string, StaticFile>;
-  get(name: string): unknown;
-  compress(filePath: string): Promise<Buffer>;
+  get(name: string): StaticFile | undefined;
   find(path: string, code?: number): StaticFindResult;
-  serve(url: string, transport: object): Promise<void>;
+  serve(url: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
   load(targetPath?: string): Promise<void>;
   delete(filePath: string): void;
   change(filePath: string): Promise<void>;
