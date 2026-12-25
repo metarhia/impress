@@ -551,6 +551,24 @@ test('config/server.js - planned threads carry owner', () => {
   assert.deepStrictEqual(owners, [true, false, false]);
 });
 
+test('config/server.js - threads carry limits of requests', async () => {
+  const config = await loadConfig();
+  const least = { maxPipelined: 2 };
+  for (const field of Object.keys(least)) {
+    const plan = (value) => {
+      const api = { ports: [8001], protocols: HTTP, [field]: value };
+      const errors = collectConfigErrors({ ...config, server: { api } });
+      const [thread] = planThreads({ api }, NETWORK_PLAN);
+      return [errors.length, thread[field]];
+    };
+    assert.deepStrictEqual(plan(4), [0, 4]);
+    assert.deepStrictEqual(plan(undefined), [0, undefined]);
+    assert.strictEqual(plan(least[field])[0], 0);
+    assert.strictEqual(plan(least[field] - 1)[0], 1);
+    assert.strictEqual(plan('4')[0], 1);
+  }
+});
+
 test('config files - removed settings fail, scale.js is ignored', async () => {
   const config = await loadConfig();
   const removed = { sid: 'token', regenerate: 1, persistent: true, limits: {} };

@@ -156,6 +156,12 @@ It handles changes in order within each folder. If either file is removed,
 Impress stops serving that certificate. If the files do not match during
 renewal, Impress keeps serving the previous certificate.
 
+`maxPipelined` of the group is a limit of Impress itself: how many requests
+for static files one HTTP/1 connection may have without a whole reply, 16 by
+default and at least 2. One more closes the connection. Browsers and proxies
+send the next request after the reply, only a client that sends several ahead
+can meet it.
+
 The built-in provider in `api.auth.provider` keeps sessions in memory. They
 expire when unused for `expire` milliseconds from `sessions.js`. Each call
 made in a session counts as its use. After that a `session` method returns
@@ -174,7 +180,24 @@ process opens the same directory.
 
 Optional `cache.js` controls the static file cache. `maxFileSize` limits the
 size of a single cached file. Larger files in `static` are read from the disk
-for each request. The static reader has no aggregate memory cap.
+for each request. Files in `resources` are always loaded whole, since
+application code reads them from memory. The static reader has no aggregate
+memory cap. Static files answer byte ranges whether cached or not. They
+answer `GET` and `HEAD`, any other method gets 405. Request paths are
+decoded once, and a broken encoding is answered with 400. Links in `static`
+work as long as they lead to a file inside of `static`, which may be a link
+itself. Others are logged and answered with 404. Links in `resources` can
+lead anywhere, since only the application reads them.
+
+A file of `static` whose extension Impress does not know goes out as
+`application/octet-stream`, and every reply has
+`X-Content-Type-Options: nosniff`. Files and directories with a name that
+begins with a dot are not served and answered with 404. The exceptions are
+the directory `.well-known` and the pages that Impress answers with:
+`.virtual.html` for the paths of a directory without a file, and pages of a
+status, such as `.404.html`. These are served by their own name too. A link
+shows what it leads to inside of `static`, names that begin with a dot
+included.
 
 ## Services
 

@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
+const net = require('node:net');
 
 const { Metacom } = require('metacom');
 const app = require('./helpers/app.js');
@@ -224,4 +225,27 @@ test('calls app - a failing limit key refuses the call with 503', async () => {
     assert.ok(await logged(running, SECRET), running.state.output);
   };
   await withApp(check, limits, undefined, files);
+});
+
+const limited = (limits) => (port) => {
+  const protocols = ['http/1.1'];
+  return { api: { host: '127.0.0.1', ports: [port], protocols, ...limits } };
+};
+
+test('calls app - a server group limits waiting files', async () => {
+  const one = 'GET /file.txt HTTP/1.1\r\nHost: a\r\n\r\n';
+  const check = async (port, running) => {
+    const socket = net.connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    socket.resume();
+    try {
+      socket.write(one.repeat(3));
+      assert.ok(await app.until(() => socket.closed, 3000));
+      assert.ok(await logged(running, 'More than 2 files'));
+    } finally {
+      socket.destroy();
+    }
+  };
+  const files = { 'static/file.txt': 'text' };
+  await withApp(check, {}, limited({ maxPipelined: 2 }), files);
 });

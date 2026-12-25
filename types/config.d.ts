@@ -29,6 +29,9 @@ export interface ServerGroup {
   cors?: {
     origin?: string;
   };
+  // Requests for static files that one HTTP/1 connection may send ahead,
+  // 16 by default, at least 2; one more closes it
+  maxPipelined?: number;
 }
 
 export interface ServerConfig {
@@ -95,6 +98,7 @@ export interface WorkersConfig {
 }
 
 export interface CacheConfig {
+  // Larger files of static are read from the disk for each request
   maxFileSize?: string;
 }
 

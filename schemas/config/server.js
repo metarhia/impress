@@ -1,7 +1,7 @@
 'use strict';
 
 const { Schema } = require('metaschema');
-const { flag, queue, timeouts } = require('../fields.js');
+const { flag, positive, queue, timeouts } = require('../fields.js');
 
 const port = { type: 'integer', min: 0, max: 65535 };
 const single = Schema.from(port);
@@ -34,6 +34,8 @@ const group = {
     schema: { 'origin?': { type: 'string', nullable: false } },
     nullable: false,
   },
+  // The next request can come just before the end of the last reply
+  'maxPipelined?': { ...positive, min: 2 },
 };
 
 module.exports = { type: 'object', key: 'string', value: group };

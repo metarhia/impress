@@ -5,6 +5,22 @@
 - Breaking: `client` of `services.js` is 64 by default, also without the file.
   A visitor with more calls in flight gets 429. `client: 0` switches the
   limit off.
+- Static files: answer `HEAD` with the headers of the whole file and without
+  reading it, and methods other than `GET` and `HEAD` with 405. Take the
+  length and the place of a file over `cache.maxFileSize` from the disk for
+  each request. End the connection when such a file is cut during its
+  download, and close the file when its connection or its HTTP/2 stream has
+  ended in any way.
+- Close an HTTP/1 connection that has more than `maxPipelined` requests for
+  static files without a whole reply, 16 by default and at least 2, a field of
+  a server group.
+- Breaking: serve files of `static` with an unknown extension as
+  `application/octet-stream` and not as `text/html`, and send
+  `X-Content-Type-Options: nosniff` with every static reply. Add the types of
+  `jpeg`, `ogg` and `webmanifest`.
+- Breaking: answer 404 for files and directories of `static` with a name that
+  begins with a dot, except `.well-known` and pages like `.404.html` and
+  `.virtual.html`.
 - Breaking: a thrown error keeps its message and numeric code for the client
   only if it is an `Error` or `DomainError` of Metautil, as in application
   code. Other exceptions with a numeric code, such as a `DOMException` or an
@@ -43,6 +59,8 @@
 - Start an exclusive job only when the shared jobs of its worker have ended,
   and no other job beside it. A shared job that outlives its timeout also
   holds its worker.
+- Breaking: serve a link in `static` only if it leads to a file inside of
+  `static`. `resources` can still have links to other places.
 - Refuse `sessions.expire` unless it is zero or a positive integer, and
   `workers.wait` and `workers.timeout` that overflow a timer together.
 - Reserve task ids from filenames. Log damaged files by name and load
@@ -97,6 +115,9 @@
   gone. Process changes in order within each folder so a late read cannot
   bring back a removed certificate. Certificates and `resources` ignore
   `cache.maxFileSize`.
+- Static files: answer byte ranges of cached files, send `Content-Length`
+  and `Accept-Ranges` for files read from the disk, decode request paths
+  and answer 400 for a broken encoding. Remove the unused compression.
 - Open balance and redirect groups with the `Listener` of Metacom, so `tls`
   and `domains` apply to them.
 - Redirect to the first port of the first group with `tls`, or to 443
@@ -136,15 +157,22 @@
   path; those signals terminate the process without running handlers
 - Index IP addresses from a certificate, and apply certificate folders in
   sorted order so one name keeps a stable certificate
-- Load each certificate folder once. Pool workers no longer load `static`
-  and `cert`
+- Close the file when a client aborts a download. Load each certificate
+  folder once. Pool workers no longer load `static` and `cert`
+- Security: `GET /../static-private/file` no longer reaches directories whose
+  name starts with `static`. On Windows the check covers backslashes too
+- Serve static files whose path only starts with `/api`, e.g. `/apidocs.html`.
+  Support suffix and single byte ranges, limit a range to the file size and
+  keep the content type in partial replies. Answer `.404.html`,
+  `.virtual.html` and `index.html` files larger than `cache.maxFileSize`
 - Replace a crashed pool worker in the pool. Return the worker after a shared
   call that had to wait for it. `workers.timeout: 0` sets no time limit
 - Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
   They ran without a pause
 - Give application code the loaded `schemas` instead of `null`. Keep the model
   when a directory is added to `schemas`
-- Stop serving certificate names after their removal or renewal
+- Stop serving certificate names after their removal or renewal, and cached
+  files of a directory moved out of `static`
 - Expire sessions of the built-in provider after `sessions.expire` ms without
   use, on open connections too. Apply `timeouts.request` of a server group to
   its API and service methods, which used only the value from `network.js`
