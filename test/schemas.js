@@ -2,34 +2,29 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const fsp = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
 
+const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
 const { createHost, quiet } = require('./helpers/host.js');
 const { Schemas } = require('../lib/schemas.js');
 
 test('lib/schemas - a new directory extends the model', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-schemas-'));
+  const dir = await makeDir();
   const nested = path.join(dir, 'schemas', 'nested');
-  const root = path.join(dir, 'schemas', 'Root.js');
   try {
     const host = createHost({ path: dir, console: quiet });
     const schemas = new Schemas('schemas', host);
-    await fsp.mkdir(path.join(dir, 'schemas'));
-    await fsp.writeFile(root, `({ name: 'string' });\n`);
+    await writeFiles(dir, { 'schemas/Root.js': `({ name: 'string' });\n` });
     await schemas.load();
     const { model } = schemas;
     assert.deepStrictEqual([...model.entities.keys()], ['Root']);
 
-    await fsp.mkdir(nested);
-    const added = path.join(nested, 'Added.js');
-    await fsp.writeFile(added, `({ count: 'number' });\n`);
+    await writeFiles(nested, { 'Added.js': `({ count: 'number' });\n` });
     await schemas.load(nested);
     assert.strictEqual(schemas.model, model);
     assert.deepStrictEqual([...model.entities.keys()], ['Root', 'Added']);
     assert.strictEqual(schemas.get('Added').check({ count: 1 }).valid, true);
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });

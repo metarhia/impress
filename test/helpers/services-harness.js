@@ -1,17 +1,13 @@
 'use strict';
 
-const { delay } = require('metautil');
+const { Metacom } = require('metacom');
 const app = require('./app.js');
 const { readFixture, toSection } = require('./section.js');
-const { reservePort, requestStop, request, until } = app;
+const { reservePort, httpGroup, request, until } = app;
 
 const START = readFixture('services/start.js');
 const NETWORK = readFixture('services/config-network.js');
 const SERVICES = readFixture('services/config-services.js');
-
-const singleGroup = (port) => ({
-  api: { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] },
-});
 
 const call = (port, method, args = {}) => {
   const headers = { 'Content-Type': 'application/json' };
@@ -35,28 +31,23 @@ const untilState = async (port, check) => {
   return state;
 };
 
-// extra: files of config/, files: any other files by their path in the app,
-// lib/svc/start.js is the default
-const withApp = async (check, extra = {}, groups = singleGroup, files = {}) => {
+// files: by their path in the app, lib/svc/start.js is the default
+const withApp = async (check, files = {}, groups = httpGroup) => {
   const port = await reservePort();
-  const config = {};
-  for (const name of Object.keys(extra)) config[`config/${name}`] = extra[name];
   const dir = await app.writeApp({
-    'config/server.js': toSection((groups ?? singleGroup)(port)),
+    'config/server.js': toSection(groups(port)),
     'config/network.js': NETWORK,
     'config/services.js': SERVICES,
     'lib/svc/start.js': START,
-    ...config,
     ...files,
   });
-  const running = app.spawnApp(dir);
-  try {
-    await app.started(running);
-    await check(port, running);
-  } finally {
-    await app.stopApp(running);
-    await app.removeApp(dir);
-  }
+  await app.useApp(dir, (running) => check(port, running));
+};
+
+const connect = async (port, ...units) => {
+  const metacom = await Metacom.connect(`ws://127.0.0.1:${port}/api`);
+  if (units.length > 0) await metacom.load(...units);
+  return metacom;
 };
 
 const withClient = async (connecting, check) => {
@@ -68,13 +59,4 @@ const withClient = async (connecting, check) => {
   }
 };
 
-module.exports = {
-  sleep: delay,
-  reservePort,
-  requestStop,
-  call,
-  result,
-  untilState,
-  withApp,
-  withClient,
-};
+module.exports = { call, result, untilState, withApp, connect, withClient };

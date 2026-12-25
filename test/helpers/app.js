@@ -3,12 +3,14 @@
 const { spawn } = require('node:child_process');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
+const https = require('node:https');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
+const { once } = require('node:events');
 const { text } = require('node:stream/consumers');
 
 const metautil = require('metautil');
+const { makeDir, writeFiles, removeDir } = require('./files.js');
 const { toSection } = require('./section.js');
 
 const IMPRESS = path.join(__dirname, '..', '..', 'impress.js');
@@ -40,20 +42,30 @@ const until = async (probe, limitMs, interval = 50) => {
   }
 };
 
-const reservePort = () =>
-  new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
+// Resolves with the free port it has taken
+const listen = async (server) => {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+};
+
+const reservePort = async () => {
+  const server = net.createServer();
+  const port = await listen(server);
+  server.close();
+  await once(server, 'close');
+  return port;
+};
+
+// The section of a server with one group
+const httpGroup = (port, settings = {}) => {
+  const protocols = ['http/1.1'];
+  return { api: { host: '127.0.0.1', ports: [port], protocols, ...settings } };
+};
 
 // files: by their path in the app, config holds defaults for the rest
 const writeApp = async (files, pkg = {}) => {
-  const temp = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-test-'));
-  const dir = await fsp.realpath(temp);
+  const dir = await makeDir();
   await fsp.mkdir(path.join(dir, 'config'));
   for (const name of SHARED) {
     const file = `${name}.js`;
@@ -70,15 +82,9 @@ const writeApp = async (files, pkg = {}) => {
     'config/workers.js': toSection(WORKERS),
     ...files,
   };
-  for (const name of Object.keys(app)) {
-    const file = path.join(dir, name);
-    await fsp.mkdir(path.dirname(file), { recursive: true });
-    await fsp.writeFile(file, app[name]);
-  }
+  await writeFiles(dir, app);
   return dir;
 };
-
-const removeApp = (dir) => fsp.rm(dir, { recursive: true, force: true });
 
 // flags: options of Node.js, the threads inherit them
 const spawnApp = (dir, mode = 'prod', flags = []) => {
@@ -132,10 +138,37 @@ const stopApp = async (app, signal) => {
   await exited(app, 8000);
 };
 
+// Runs the app of a directory while the check lasts, then stops it and
+// removes the directory. prepare: what else it needs before the start
+const useApp = async (dir, check, { limitMs, signal, prepare } = {}) => {
+  let running = null;
+  try {
+    if (prepare) await prepare(dir);
+    running = spawnApp(dir);
+    await started(running, limitMs);
+    await check(running);
+  } finally {
+    if (running) await stopApp(running, signal);
+    await removeDir(dir);
+  }
+};
+
+// Runs an app that ends by itself and removes its directory
+const runToExit = async (dir, limitMs, mode, flags) => {
+  try {
+    const running = spawnApp(dir, mode, flags);
+    const code = await exited(running, limitMs);
+    return { code, output: plain(running.state.output) };
+  } finally {
+    await removeDir(dir);
+  }
+};
+
 const request = (port, options, body = '') =>
   new Promise((resolve, reject) => {
     const target = { hostname: '127.0.0.1', port, timeout: 10000, ...options };
-    const req = http.request(target, (res) => {
+    const client = options.protocol === 'https:' ? https : http;
+    const req = client.request(target, (res) => {
       const { statusCode: status, headers } = res;
       const location = headers.location ?? '';
       text(res).then(
@@ -153,13 +186,15 @@ module.exports = {
   WORKERS,
   plain,
   until,
+  listen,
   reservePort,
+  httpGroup,
   writeApp,
-  removeApp,
   spawnApp,
-  started,
   requestStop,
   exited,
   stopApp,
+  useApp,
+  runToExit,
   request,
 };

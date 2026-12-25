@@ -7,38 +7,36 @@ const { once } = require('node:events');
 const http = require('node:http');
 const net = require('node:net');
 
-const { Metacom, Client, ServerWsTransport } = require('metacom');
 const app = require('./helpers/app.js');
-const { toSection } = require('./helpers/section.js');
+const { toSection, publicMethod } = require('./helpers/section.js');
 const harness = require('./helpers/services-harness.js');
-const { call, withApp, withClient } = harness;
-
-// The newer Metacom, which escapes its own lines too
-const hasMessageLimits = 'limitMessages' in ServerWsTransport.prototype;
+const { call, withApp, connect, withClient } = harness;
 
 // Text of a thrown error that must stay in the log
 const SECRET = 'Connection to /srv/storage refused';
 
-const method = (body, fields = '') =>
-  `({ access: 'public', ${fields} method: async (args) => { ${body} } });`;
-
 const ERROR_FILES = {
-  'api/err/thrown.js': method(`throw new Error('${SECRET}');`),
-  'api/err/coded.js': method(`throw new Error('No such room', { code: 404 });`),
-  'api/err/decode.js': method(`node.buffer.atob('%');`),
-  'api/err/dns.js': method(`
+  'api/err/thrown.js': publicMethod(`throw new Error('${SECRET}');`),
+  'api/err/coded.js': publicMethod(
+    `throw new Error('No such room', { code: 404 });`,
+  ),
+  'api/err/decode.js': publicMethod(`node.buffer.atob('%');`),
+  'api/err/dns.js': publicMethod(`
     const error = new TypeError('${SECRET}');
     throw Object.assign(error, { code: 'ETIMEOUT' });
   `),
-  'api/err/returned.js': method(`return new Error('Returned text');`),
-  'api/err/named.js': method(
+  'api/err/returned.js': publicMethod(`return new Error('Returned text');`),
+  'api/err/named.js': publicMethod(
     `class NotFound extends Error {}
     return new NotFound('No such room', { code: 404 });`,
     `returns: 'number',`,
   ),
-  'api/err/typed.js': method('return args.n;', `parameters: { n: 'number' },`),
-  'api/err/result.js': method(`return 'text';`, `returns: 'number',`),
-  'api/err/slow.js': method(
+  'api/err/typed.js': publicMethod(
+    'return args.n;',
+    `parameters: { n: 'number' },`,
+  ),
+  'api/err/result.js': publicMethod(`return 'text';`, `returns: 'number',`),
+  'api/err/slow.js': publicMethod(
     'await metarhia.metautil.delay(300); return 1;',
     'timeout: 50,',
   ),
@@ -84,30 +82,34 @@ test('calls app - thrown errors keep their text only with a code', async () => {
     const slow = await readError(port, 'err/slow');
     assert.strictEqual(slow.status, 408);
     assert.strictEqual(slow.message, 'Timeout of 50ms reached');
-    const url = `ws://127.0.0.1:${port}/api`;
-    await withClient(Metacom.connect(url), async (metacom) => {
-      await metacom.load('err');
+    await withClient(connect(port, 'err'), async (metacom) => {
       await assert.rejects(metacom.api.err.thrown(), hidden);
       const coded = { message: 'No such room', code: 404 };
       await assert.rejects(metacom.api.err.coded(), coded);
     });
   };
-  await withApp(check, {}, undefined, ERROR_FILES);
+  await withApp(check, ERROR_FILES);
 });
 
 const FORGED = 'x\r\n23:00:00  W1  info  Forged line\x1b[2K';
 
+// The section of an app with one worker of the pool
+const poolOfOne = (settings = {}) => ({
+  'config/workers.js': toSection({ ...app.WORKERS, pool: 1, ...settings }),
+});
+
 const LOG_FILES = {
+  ...poolOfOne(),
   'lib/svc/start.js': 'async () => {};',
   'lib/jobs.js': `({
     fail: async ({ text }) => {
       throw new Error('Job of ' + text);
     },
   });`,
-  'api/log/job.js': method(
+  'api/log/job.js': publicMethod(
     `return application.invoke({ method: 'lib.jobs.fail', args });`,
   ),
-  'api/log/late.js': method(`
+  'api/log/late.js': publicMethod(`
     setTimeout(() => {
       throw new Error('Late for ' + args.text);
     }, 0);
@@ -117,7 +119,6 @@ const LOG_FILES = {
 
 const LOG_TEST = 'calls app - failed jobs and uncaught errors leave own lines';
 test(LOG_TEST, async () => {
-  const workers = { 'workers.js': toSection({ ...app.WORKERS, pool: 1 }) };
   const check = async (port, running) => {
     const isForged = () => {
       const lines = running.state.output.split('\n');
@@ -132,13 +133,13 @@ test(LOG_TEST, async () => {
     const job = `Error: Job of ${escaped}`;
     assert.ok(await logged(running, job), running.state.output);
     // The method that waited for the job fails too, Metacom logs that
-    if (hasMessageLimits) assert.ok(!isForged(), running.state.output);
+    assert.ok(!isForged(), running.state.output);
   };
-  await withApp(check, workers, undefined, LOG_FILES);
+  await withApp(check, LOG_FILES);
 });
 
 const UNCAUGHT_FILES = {
-  'api/late/fail.js': method(`
+  'api/late/fail.js': publicMethod(`
     class NotFound extends Error {}
     const values = {
       named: new NotFound('No room'),
@@ -172,7 +173,7 @@ test('calls app - an uncaught value of any kind is in the log', async () => {
       assert.ok(await logged(running, text), running.state.output);
     }
   };
-  await withApp(check, {}, undefined, UNCAUGHT_FILES);
+  await withApp(check, UNCAUGHT_FILES);
 });
 
 const GUARD = `async () => {
@@ -202,22 +203,23 @@ const TICKS = `node.path.join(process.cwd(), 'ticks.txt')`;
 
 // Pool threads have no server to register the services of the harness
 const GUARD_FILES = {
+  ...poolOfOne(),
   'lib/svc/start.js': 'async () => {};',
   'lib/guard/start.js': GUARD,
   'lib/jobs.js': JOBS,
-  'api/guarded/denied.js': method(`return 'ran';`),
-  'api/guarded/named.js': method(`return 'ran';`),
-  'api/guarded/thrown.js': method(`return 'ran';`),
-  'api/guarded/other.js': method(`return 'ran';`),
-  'api/guarded/open.js': method(`return 'ran';`),
-  'api/guarded/pool.js': method(
+  'api/guarded/denied.js': publicMethod(`return 'ran';`),
+  'api/guarded/named.js': publicMethod(`return 'ran';`),
+  'api/guarded/thrown.js': publicMethod(`return 'ran';`),
+  'api/guarded/other.js': publicMethod(`return 'ran';`),
+  'api/guarded/open.js': publicMethod(`return 'ran';`),
+  'api/guarded/pool.js': publicMethod(
     `return application.invoke({ method: 'lib.jobs.work', args: {} });`,
   ),
-  'api/guarded/schedule.js': method(`
+  'api/guarded/schedule.js': publicMethod(`
     const task = { name: 'guarded', every: '1s', run: 'lib.jobs.tick' };
     return application.scheduler.add({ ...task, args: { file: ${TICKS} } });
   `),
-  'api/guarded/ticks.js': method(`
+  'api/guarded/ticks.js': publicMethod(`
     const text = await node.fs.promises.readFile(${TICKS}, 'utf8')
       .catch(() => '');
     return text.length;
@@ -225,7 +227,6 @@ const GUARD_FILES = {
 };
 
 test('calls app - the guard answers before the method', async () => {
-  const workers = { 'workers.js': toSection({ ...app.WORKERS, pool: 1 }) };
   const check = async (port, running) => {
     const denied = await readError(port, 'guarded/denied');
     assert.deepStrictEqual(denied, {
@@ -253,10 +254,11 @@ test('calls app - the guard answers before the method', async () => {
     };
     assert.ok(await app.until(ticked, 5000, 100), running.state.output);
   };
-  await withApp(check, workers, undefined, GUARD_FILES);
+  await withApp(check, GUARD_FILES);
 });
 
 const JOB_FILES = {
+  ...poolOfOne({ timeout: 50 }),
   'lib/svc/start.js': 'async () => {};',
   'lib/jobs.js': `({
     slow: async () => metarhia.metautil.delay(300),
@@ -269,14 +271,12 @@ const JOB_FILES = {
       throw Object.assign(new TypeError(text), { code: 'ETIMEOUT' });
     },
   });`,
-  'api/job/run.js': method(
+  'api/job/run.js': publicMethod(
     `return application.invoke({ method: 'lib.jobs.' + args.job, args: {} });`,
   ),
 };
 
 test('calls app - a job that runs out of time is answered 408', async () => {
-  const settings = { ...app.WORKERS, pool: 1, timeout: 50 };
-  const workers = { 'workers.js': toSection(settings) };
   const check = async (port, running) => {
     const slow = await readError(port, 'job/run', { job: 'slow' });
     const message = 'Timeout of 50ms reached';
@@ -289,12 +289,12 @@ test('calls app - a job that runs out of time is answered 408', async () => {
     }
     assert.ok(await logged(running, SECRET), running.state.output);
   };
-  await withApp(check, workers, undefined, JOB_FILES);
+  await withApp(check, JOB_FILES);
 });
 
 test('calls app - a failing limit key refuses the call with 503', async () => {
-  const limits = { 'services.js': toSection({ client: 4 }) };
   const files = {
+    'config/services.js': toSection({ client: 4 }),
     'lib/keys/start.js': `async () => {
       application.setLimitKey(() => {
         throw new Error('${SECRET}');
@@ -310,17 +310,13 @@ test('calls app - a failing limit key refuses the call with 503', async () => {
     });
     assert.ok(await logged(running, SECRET), running.state.output);
   };
-  await withApp(check, limits, undefined, files);
+  await withApp(check, files);
 });
 
-const proxied = (trustedProxies) => (port) => {
-  const api = { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] };
-  if (trustedProxies) api.trustedProxies = trustedProxies;
-  return { api };
-};
+const limited = (settings) => (port) => app.httpGroup(port, settings);
 
 const SOURCE_FILES = {
-  'api/net/source.js': method('return context.client.source;'),
+  'api/net/source.js': publicMethod('return context.client.source;'),
 };
 
 const readSource = async (port, forwarded) => {
@@ -339,37 +335,26 @@ test('calls app - a trusted proxy names the visitor address', async () => {
     const chain = `198.51.100.1, ${visitor}`;
     assert.strictEqual(await readSource(port, chain), visitor);
   };
-  const groups = proxied(['127.0.0.0/8']);
-  await withApp(trusted, {}, groups, SOURCE_FILES);
+  const groups = limited({ trustedProxies: ['127.0.0.0/8'] });
+  await withApp(trusted, SOURCE_FILES, groups);
   const untrusted = async (port) => {
     assert.strictEqual(await readSource(port, visitor), '127.0.0.1');
   };
-  await withApp(untrusted, {}, proxied(null), SOURCE_FILES);
+  await withApp(untrusted, SOURCE_FILES);
 });
 
 test('calls app - a wrong trusted proxy stops the start', async () => {
   const port = await app.reservePort();
-  const server = proxied(['127.0.0.1:80'])(port);
+  const server = app.httpGroup(port, { trustedProxies: ['127.0.0.1:80'] });
   const dir = await app.writeApp({ 'config/server.js': toSection(server) });
-  try {
-    const running = app.spawnApp(dir);
-    const code = await app.exited(running, 20000);
-    const output = app.plain(running.state.output);
-    assert.strictEqual(code, 1, output);
-    assert.ok(!output.includes('App started'), output);
-    const field = 'api.trustedProxies[0]" expected an address or a subnet';
-    assert.ok(output.includes(field), output);
-  } finally {
-    await app.removeApp(dir);
-  }
+  const { code, output } = await app.runToExit(dir, 20000);
+  assert.strictEqual(code, 1, output);
+  assert.ok(!output.includes('App started'), output);
+  const field = 'api.trustedProxies[0]" expected an address or a subnet';
+  assert.ok(output.includes(field), output);
 });
 
-const limited = (limits) => (port) => {
-  const protocols = ['http/1.1'];
-  return { api: { host: '127.0.0.1', ports: [port], protocols, ...limits } };
-};
-
-const ECHO = { 'api/net/size.js': method('return args.text.length;') };
+const ECHO = { 'api/net/size.js': publicMethod('return args.text.length;') };
 
 // Resolves with the code that closes the connection after the message, a
 // text or bytes
@@ -396,7 +381,7 @@ test('calls app - a server group limits body and message', async () => {
     assert.strictEqual(await sendMessage(port, 'x'.repeat(3000)), 1009);
   };
   const groups = limited({ maxBodySize: 1000, maxMessageSize: 2000 });
-  await withApp(check, {}, groups, ECHO);
+  await withApp(check, ECHO, groups);
 });
 
 test('calls app - a server group limits waiting files', async () => {
@@ -414,39 +399,32 @@ test('calls app - a server group limits waiting files', async () => {
     }
   };
   const files = { 'static/file.txt': 'text' };
-  await withApp(check, {}, limited({ maxPipelined: 2 }), files);
+  await withApp(check, files, limited({ maxPipelined: 2 }));
 });
 
-const MESSAGE_LIMITS = {
-  skip: !hasMessageLimits && 'Metacom has no limits of texts and binary',
-};
-
-test('calls app - a server group limits a text', MESSAGE_LIMITS, async () => {
+test('calls app - a server group limits a text', async () => {
   const check = async (port) => {
     assert.strictEqual(await sendMessage(port, 'x'.repeat(3000)), 1009);
   };
-  await withApp(check, {}, limited({ maxTextSize: 2000 }), ECHO);
-  await withApp(check, {}, limited({ maxInitialTextSize: 2000 }), ECHO);
+  await withApp(check, ECHO, limited({ maxTextSize: 2000 }));
+  await withApp(check, ECHO, limited({ maxInitialTextSize: 2000 }));
 });
 
-test('calls app - a server group limits binary', MESSAGE_LIMITS, async () => {
+test('calls app - a server group limits binary', async () => {
   const check = async (port) => {
     assert.strictEqual(await sendMessage(port, Buffer.alloc(3000)), 1009);
   };
-  await withApp(check, {}, limited({ maxInitialBinarySize: 2000 }), ECHO);
+  await withApp(check, ECHO, limited({ maxInitialBinarySize: 2000 }));
 });
 
-const hasRefusals = 'busy' in Client.prototype;
-const REFUSALS = { skip: !hasRefusals && 'Metacom has no such options' };
-
 const WAIT = {
-  'api/net/wait.js': method(
+  'api/net/wait.js': publicMethod(
     'await metarhia.metautil.delay(300); return 1;',
     'timeout: 2000,',
   ),
 };
 
-test('calls app - a server group limits calls', REFUSALS, async () => {
+test('calls app - a server group limits calls', async () => {
   const check = async (port) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/api`);
     const signal = AbortSignal.timeout(3000);
@@ -467,10 +445,10 @@ test('calls app - a server group limits calls', REFUSALS, async () => {
       socket.close();
     }
   };
-  await withApp(check, {}, limited({ maxCalls: 2 }), WAIT);
+  await withApp(check, WAIT, limited({ maxCalls: 2 }));
 });
 
-test('calls app - a server group limits wrong packets', REFUSALS, async () => {
+test('calls app - a server group limits wrong packets', async () => {
   const check = async (port) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/api`);
     const signal = AbortSignal.timeout(3000);
@@ -507,7 +485,7 @@ const upgradeFrom = async (port, origin) => {
   }
 };
 
-test('calls app - a server group lists origins', REFUSALS, async () => {
+test('calls app - a server group lists origins', async () => {
   const chat = 'https://chat.example';
   const own = 'https://own.example';
   const other = 'https://other.example';
@@ -547,9 +525,7 @@ test('calls app - an upload goes beside calls on one connection', async () => {
   const data = crypto.randomBytes(4 * 1024 * 1024);
   const hash = crypto.createHash('sha256').update(data).digest('hex');
   const check = async (port) => {
-    const url = `ws://127.0.0.1:${port}/api`;
-    await withClient(Metacom.connect(url), async (metacom) => {
-      await metacom.load('files', 'svc');
+    await withClient(connect(port, 'files', 'svc'), async (metacom) => {
       const uploader = metacom.createBlobUploader(new Blob([data]));
       const upload = metacom.api.files.upload({ streamId: uploader.id });
       const sent = uploader.upload();
@@ -562,5 +538,5 @@ test('calls app - an upload goes beside calls on one connection', async () => {
       assert.deepStrictEqual(await upload, { size: data.length, hash });
     });
   };
-  await withApp(check, {}, undefined, UPLOAD_FILES);
+  await withApp(check, UPLOAD_FILES);
 });

@@ -2,11 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const fsp = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
 
 const { createContext } = require('metavm');
+const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
 const { createHost, quiet } = require('./helpers/host.js');
 const { Code } = require('../lib/code.js');
 
@@ -30,13 +29,9 @@ test('lib/code - should load code correctly', async () => {
   assert.strictEqual(code.tree.utils.UNITS.length, 9);
 });
 
-const writeFiles = async (files) => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-code-'));
-  for (const name of Object.keys(files)) {
-    const file = path.join(dir, 'lib', name);
-    await fsp.mkdir(path.dirname(file), { recursive: true });
-    await fsp.writeFile(file, files[name]);
-  }
+const writeLib = async (files) => {
+  const dir = await makeDir();
+  await writeFiles(path.join(dir, 'lib'), files);
   return dir;
 };
 
@@ -54,7 +49,7 @@ const createRunner = (dir) => {
 };
 
 test('lib/code - a removed module runs its stop hook once', async (t) => {
-  const dir = await writeFiles({
+  const dir = await writeLib({
     'folder/stop.js': 'async () => {}',
     'folder/work.js': '({ run: async () => 1 })',
     'single.js': '({ stop: async () => {} })',
@@ -84,12 +79,12 @@ test('lib/code - a removed module runs its stop hook once', async (t) => {
     assert.notStrictEqual(code.tree.kept, undefined);
     assert.strictEqual(kept.stop, undefined);
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 
 test('lib/code - a failed stop hook does not skip the others', async () => {
-  const dir = await writeFiles({
+  const dir = await writeLib({
     'a.js': `({ stop: async () => { throw new Error('a failed'); } })`,
     'b.js': '({ stop: async () => {} })',
     'c/stop.js': 'async () => {}',
@@ -102,6 +97,6 @@ test('lib/code - a failed stop hook does not skip the others', async () => {
     const { a, b, c } = code.tree;
     assert.deepStrictEqual(executed, [a.stop, b.stop, c.stop]);
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });

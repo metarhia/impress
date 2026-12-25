@@ -3,51 +3,39 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { Metacom } = require('metacom');
+const { delay } = require('metautil');
 
-const {
-  sleep,
-  reservePort,
-  requestStop,
-  call,
-  result,
-  withApp,
-  withClient,
-} = require('./helpers/services-harness.js');
+const app = require('./helpers/app.js');
+const harness = require('./helpers/services-harness.js');
+const { reservePort, requestStop, httpGroup } = app;
+const { call, result, withApp, connect, withClient } = harness;
 
 test('service discovery works without a system/introspect file', async () => {
   const files = {
     'api/svc.2/file.js': '({ access: "public", method: async () => 2 });',
   };
-  await withApp(
-    async (port) => {
-      await withClient(
-        Metacom.connect(`http://127.0.0.1:${port}/api`),
-        async (http) => {
-          await http.load('svc');
-          assert.strictEqual(await http.api.svc.file(), 2);
-          assert.strictEqual(await http.api.svc.echo({ text: 'ok' }), 'ok');
-        },
-      );
-      await withClient(
-        Metacom.connect(`ws://127.0.0.1:${port}/api`),
-        async (host) => {
-          await host.load('svc', 'svc.2', 'temp');
-          assert.strictEqual(await host.api.svc.echo({ text: 'hi' }), 'hi');
-          assert.strictEqual(await host.api.svc.file(), 2);
-          assert.strictEqual(await host.api['svc.2'].file(), 2);
-          assert.strictEqual(await host.api.temp.one(), 'hidden');
-          await host.api.svc.leave();
-          await assert.rejects(host.api.svc.echo({ text: 'gone' }), {
-            code: 404,
-          });
-          assert.strictEqual(await host.api.svc.file(), 2);
-        },
-      );
-    },
-    {},
-    null,
-    files,
-  );
+  await withApp(async (port) => {
+    await withClient(
+      Metacom.connect(`http://127.0.0.1:${port}/api`),
+      async (http) => {
+        await http.load('svc');
+        assert.strictEqual(await http.api.svc.file(), 2);
+        assert.strictEqual(await http.api.svc.echo({ text: 'ok' }), 'ok');
+      },
+    );
+    await withClient(connect(port), async (host) => {
+      await host.load('svc', 'svc.2', 'temp');
+      assert.strictEqual(await host.api.svc.echo({ text: 'hi' }), 'hi');
+      assert.strictEqual(await host.api.svc.file(), 2);
+      assert.strictEqual(await host.api['svc.2'].file(), 2);
+      assert.strictEqual(await host.api.temp.one(), 'hidden');
+      await host.api.svc.leave();
+      await assert.rejects(host.api.svc.echo({ text: 'gone' }), {
+        code: 404,
+      });
+      assert.strictEqual(await host.api.svc.file(), 2);
+    });
+  }, files);
 });
 
 test('an explicit system/introspect controls service discovery', async () => {
@@ -57,21 +45,12 @@ test('an explicit system/introspect controls service discovery', async () => {
       method: async () => ({ svc: { echo: ['text'] } }),
     });`,
   };
-  await withApp(
-    async (port) => {
-      await withClient(
-        Metacom.connect(`ws://127.0.0.1:${port}/api`),
-        async (host) => {
-          await host.load('svc');
-          assert.strictEqual(await host.api.svc.echo({ text: 'ok' }), 'ok');
-          assert.strictEqual(host.api.svc.state, undefined);
-        },
-      );
-    },
-    {},
-    null,
-    files,
-  );
+  await withApp(async (port) => {
+    await withClient(connect(port, 'svc'), async (host) => {
+      assert.strictEqual(await host.api.svc.echo({ text: 'ok' }), 'ok');
+      assert.strictEqual(host.api.svc.state, undefined);
+    });
+  }, files);
 });
 
 test('services app - unlisted and removed methods are 404', async () => {
@@ -104,7 +83,7 @@ test('services app - timeout answers 408 and aborts the handler', async () => {
   await withApp(async (port) => {
     const reply = await call(port, 'svc/slow', { ms: 3000 });
     assert.strictEqual(reply.status, 408);
-    await sleep(50);
+    await delay(50);
     const state = await result(port, 'svc/state');
     assert.deepStrictEqual(state.result.aborted, ['ETIMEOUT']);
   });
@@ -124,9 +103,9 @@ test('services app - timeout 0 outlives network.timeouts.request', async () => {
 test('services app - work inside the grace period finishes', async () => {
   await withApp(async (port, app) => {
     const running = result(port, 'svc/long', { ms: 600 });
-    await sleep(150);
+    await delay(150);
     requestStop(app.child);
-    await sleep(100);
+    await delay(100);
     const refused = await call(port, 'svc/echo', { text: 'late' });
     assert.strictEqual(refused.status, 503);
     assert.deepStrictEqual(await running, { status: 200, result: 'done' });
@@ -137,7 +116,7 @@ test('services app - work inside the grace period finishes', async () => {
 test('services app - work after the grace period is cancelled', async () => {
   await withApp(async (port, app) => {
     const running = result(port, 'svc/long', { ms: 20000 });
-    await sleep(150);
+    await delay(150);
     const requested = Date.now();
     requestStop(app.child);
     const reply = await running;
@@ -151,13 +130,8 @@ test('services app - work after the grace period is cancelled', async () => {
 test('services app - only the owner thread registers storage', async () => {
   const ports = [await reservePort(), await reservePort()];
   const groups = () => ({
-    api: {
-      host: '127.0.0.1',
-      ports: [ports[0]],
-      protocols: ['http/1.1'],
-      owner: true,
-    },
-    spare: { host: '127.0.0.1', ports: [ports[1]], protocols: ['http/1.1'] },
+    ...httpGroup(ports[0], { owner: true }),
+    spare: httpGroup(ports[1]).api,
   });
   await withApp(
     async () => {

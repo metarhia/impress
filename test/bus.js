@@ -5,9 +5,9 @@ const assert = require('node:assert');
 const path = require('node:path');
 
 const http = require('node:http');
-const { once } = require('node:events');
 const { text } = require('node:stream/consumers');
 
+const { listen } = require('./helpers/app.js');
 const { createHost } = require('./helpers/host.js');
 const { Code } = require('../lib/code.js');
 const { prepare } = require('../lib/bus.js');
@@ -46,9 +46,8 @@ const withService = async (run) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ ok: true }));
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const url = `http://127.0.0.1:${server.address().port}`;
+  const port = await listen(server);
+  const url = `http://127.0.0.1:${port}`;
   const define = (unit) => {
     const method = prepare(unit, { schemas: null });
     method.parent = { '.service': { url } };

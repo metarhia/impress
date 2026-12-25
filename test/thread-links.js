@@ -28,11 +28,10 @@ const LOG = { ...app.LOG, toStdout: [...app.LOG.toStdout, 'debug'] };
 
 const writeApp = async (lib) => {
   const port = await app.reservePort();
-  const api = { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] };
   return app.writeApp({
     'config/log.js': toSection(LOG),
     'config/workers.js': toSection({ ...app.WORKERS, pool: 2 }),
-    'config/server.js': toSection({ api }),
+    'config/server.js': toSection(app.httpGroup(port)),
     'lib/fixture.js': FIXTURE,
     ...lib,
   });
@@ -42,13 +41,13 @@ const countOf = (text, part) => text.split(part).length - 1;
 
 const runTests = async (lib, flags) => {
   const dir = await writeApp(lib);
-  try {
-    const running = app.spawnApp(dir, 'test', flags);
-    const code = await app.exited(running, RUN_LIMIT_MS);
-    return { code, output: app.plain(running.state.output) };
-  } finally {
-    await app.removeApp(dir);
-  }
+  return app.runToExit(dir, RUN_LIMIT_MS, 'test', flags);
+};
+
+const withApp = async (lib, check) => {
+  const dir = await writeApp(lib);
+  const run = (running) => check(running, dir);
+  await app.useApp(dir, run, { limitMs: RUN_LIMIT_MS });
 };
 
 test('thread links - invoke, errors, types, pool, scheduler', async () => {
@@ -122,10 +121,7 @@ test('thread links - a console never given back hides nothing', async () => {
 });
 
 test('thread links - SIGTERM stops every thread over its link', async () => {
-  const dir = await writeApp();
-  try {
-    const running = app.spawnApp(dir);
-    await app.started(running, RUN_LIMIT_MS);
+  await withApp({}, async (running) => {
     app.requestStop(running.child);
     const code = await app.exited(running, RUN_LIMIT_MS);
     const output = app.plain(running.state.output);
@@ -134,18 +130,14 @@ test('thread links - SIGTERM stops every thread over its link', async () => {
     const stopped = countOf(output, 'Graceful shutdown in worker ');
     assert.strictEqual(started, 3, output);
     assert.strictEqual(stopped, started + 1, output);
-  } finally {
-    await app.removeApp(dir);
-  }
+  });
 });
 
 test('a closed supervisor output pipe permits graceful shutdown', async () => {
   const config = { ...LOG, toFile: ['error'] };
-  const dir = await writeApp({ 'config/log.js': toSection(config) });
-  try {
-    const running = app.spawnApp(dir);
+  const files = { 'config/log.js': toSection(config) };
+  await withApp(files, async (running, dir) => {
     const { child, state } = running;
-    await app.started(running, RUN_LIMIT_MS);
     child.stdout.destroy();
     app.requestStop(child);
     const code = await app.exited(running, RUN_LIMIT_MS);
@@ -155,9 +147,7 @@ test('a closed supervisor output pipe permits graceful shutdown', async () => {
       const log = await fsp.readFile(path.join(logs, file), 'utf8');
       assert.doesNotMatch(log, /Uncaught exception:.*EPIPE/);
     }
-  } finally {
-    await app.removeApp(dir);
-  }
+  });
 });
 
 // More than the pipe holds, written by a thread while it stops
@@ -169,10 +159,7 @@ const LAST_WORDS = {
 };
 
 test('thread links - the last lines reach a slow reader', async () => {
-  const dir = await writeApp(LAST_WORDS);
-  try {
-    const running = app.spawnApp(dir);
-    await app.started(running, RUN_LIMIT_MS);
+  await withApp(LAST_WORDS, async (running) => {
     running.child.stdout.pause();
     app.requestStop(running.child);
     await delay(1500);
@@ -183,18 +170,13 @@ test('thread links - the last lines reach a slow reader', async () => {
     assert.strictEqual(code, 0, tail);
     assert.ok(output.includes('Last words of the thread'), tail);
     assert.ok(output.includes('stopped by SIGTERM'), tail);
-  } finally {
-    await app.removeApp(dir);
-  }
+  });
 });
 
 test('thread links - an unread pipe does not hold the exit', async () => {
   const lifecycle = { start: 30000, stop: 2000, watch: 1000, test: 10000 };
   const files = { ...LAST_WORDS, 'config/lifecycle.js': toSection(lifecycle) };
-  const dir = await writeApp(files);
-  try {
-    const running = app.spawnApp(dir);
-    await app.started(running, RUN_LIMIT_MS);
+  await withApp(files, async (running) => {
     running.child.stdout.pause();
     const started = Date.now();
     const exit = once(running.child, 'exit');
@@ -208,9 +190,7 @@ test('thread links - an unread pipe does not hold the exit', async () => {
     assert.strictEqual(signal, null);
     assert.strictEqual(code, 0);
     assert.ok(elapsed < 2000 + 1500, `${elapsed}ms`);
-  } finally {
-    await app.removeApp(dir);
-  }
+  });
 });
 
 test('thread links - no impress messages on parentPort', async () => {

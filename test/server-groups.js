@@ -11,28 +11,20 @@ const http2 = require('node:http2');
 const { once } = require('node:events');
 const fsp = require('node:fs').promises;
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
-const { Connection, ServerWsTransport } = require('metacom');
+const { Connection } = require('metacom');
 const { planThreads } = require('../lib/config.js');
 const app = require('./helpers/app.js');
+const { writeCert } = require('./helpers/cert.js');
+const { removeDir } = require('./helpers/files.js');
 const { readFixture, toSection } = require('./helpers/section.js');
-const { plain, until, reservePort, request } = app;
+const { plain, until, reservePort, httpGroup, request } = app;
 
 const network = {
   nagle: false,
   timeouts: { bind: 2000, request: 5000 },
   queue: { concurrency: 1, size: 1, timeout: 1 },
 };
-
-const serverSource = (ports) =>
-  toSection({
-    api: {
-      host: '127.0.0.1',
-      ports,
-      protocols: ['http/1.1'],
-    },
-  });
 
 const writeApp = async (source, options = {}) => {
   const { dependencies, links = {}, files } = options;
@@ -74,33 +66,19 @@ const readResponse = (port, method, host, route) => {
   return request(port, { method, path: route, headers, timeout: 3000 });
 };
 
-const locationPort = (location) => {
-  const scheme = location.indexOf('://');
-  const start = scheme === -1 ? 0 : scheme + 3;
-  const slash = location.indexOf('/', start);
-  const end = slash === -1 ? location.length : slash;
-  const host = location.slice(start, end);
-  const colon = host.lastIndexOf(':');
-  if (colon === -1) return 0;
-  return Number(host.slice(colon + 1));
-};
+const locationPort = (location) => Number(new URL(location).port);
 
 const fetchStatus = async (port) =>
   (await readResponse(port, 'GET', '127.0.0.1', '/')).status;
 
 const withApp = async (source, check, options = {}) => {
   const dir = await writeApp(source, options);
-  let running = null;
-  try {
-    if (options.prepare) await options.prepare(dir);
-    running = app.spawnApp(dir);
-    await app.started(running, 20000);
+  const run = (running) => {
     const read = () => running.state.output;
-    await check(read, { ...running, dir });
-  } finally {
-    if (running) await app.stopApp(running, 'SIGINT');
-    await app.removeApp(dir);
-  }
+    return check(read, { ...running, dir });
+  };
+  const { prepare } = options;
+  await app.useApp(dir, run, { limitMs: 20000, signal: 'SIGINT', prepare });
 };
 
 test('server groups - ports entries and balance targets', () => {
@@ -172,7 +150,7 @@ test('server groups - a redirect group never runs the tests', () => {
 test('server groups - one ports array is one thread', async () => {
   const first = await reservePort();
   const second = await reservePort();
-  const source = serverSource([[first, second]]);
+  const source = toSection(httpGroup([first, second]));
   await withApp(source, async (read) => {
     const found = await untilListens(read, 2);
     assert.strictEqual(found.length, 2, read());
@@ -190,7 +168,7 @@ test('server groups - one ports array is one thread', async () => {
 test('server groups - two ports entries are two threads', async () => {
   const first = await reservePort();
   const second = await reservePort();
-  const source = serverSource([first, second]);
+  const source = toSection(httpGroup(0, { ports: [first, second] }));
   await withApp(source, async (read) => {
     const found = await untilListens(read, 2);
     assert.strictEqual(found.length, 2, read());
@@ -250,7 +228,7 @@ const rejectApp = async (source, options, includes) => {
       await assert.rejects(fsp.access(file));
     }
   } finally {
-    await app.removeApp(dir);
+    await removeDir(dir);
   }
 };
 
@@ -458,35 +436,14 @@ const domainSource = (ports) =>
     },
   });
 
-const writeNamedCert = async (dir, folder, name) => {
-  const target = path.join(dir, 'cert', folder);
-  await fsp.mkdir(target, { recursive: true });
-  const keyout = path.join(target, 'key.pem');
-  const out = path.join(target, 'cert.pem');
-  const subject = `/CN=${name}`;
-  const alt = `subjectAltName=DNS:${name}`;
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-keyout',
-      keyout,
-      '-out',
-      out,
-      '-days',
-      '1',
-      '-nodes',
-      '-subj',
-      subject,
-      '-addext',
-      alt,
-    ],
-    { stdio: 'ignore' },
-  );
+// prepare of withApp, a folder of cert/ for each name
+const certFor = (names) => (dir) => {
+  for (const folder of Object.keys(names)) {
+    writeCert(path.join(dir, 'cert', folder), [names[folder]]);
+  }
 };
+
+const LOCAL_CERT = { localhost: 'localhost' };
 
 const httpExchange = (port, host) =>
   readResponse(port, 'GET', host, '/hello.txt');
@@ -504,47 +461,25 @@ const isUnrecognized = (error) => {
   return normalized.includes('unrecognized_name');
 };
 
-const peerCN = (port, servername) =>
-  new Promise((resolve, reject) => {
-    let timer = null;
-    const socket = tls.connect({
-      host: '127.0.0.1',
-      port,
-      servername,
-      rejectUnauthorized: false,
-      ALPNProtocols: ['http/1.1'],
-    });
-    const settle = (error, name) => {
-      clearTimeout(timer);
-      socket.destroy();
-      if (error) reject(error);
-      else resolve(name);
-    };
-    timer = setTimeout(() => {
-      settle(new Error(`timeout ${servername}`), '');
-    }, 3000);
-    socket.once('secureConnect', () => {
-      const peer = socket.getPeerCertificate();
-      const subject = peer.subject ?? null;
-      let name = '';
-      if (subject) name = subject.CN ?? '';
-      settle(null, name);
-    });
-    socket.once('error', (error) => {
-      settle(error, '');
-    });
+const peerCN = async (port, servername) => {
+  const socket = tls.connect({
+    host: '127.0.0.1',
+    port,
+    servername,
+    rejectUnauthorized: false,
+    ALPNProtocols: ['http/1.1'],
   });
-
-const expectUnrecognized = async (port, servername) => {
-  let error = null;
+  const signal = AbortSignal.timeout(3000);
   try {
-    await peerCN(port, servername);
-  } catch (failure) {
-    error = failure;
+    await once(socket, 'secureConnect', { signal });
+    return socket.getPeerCertificate().subject?.CN ?? '';
+  } finally {
+    socket.destroy();
   }
-  assert.ok(error, servername);
-  assert.strictEqual(isUnrecognized(error), true, `${servername} ${error}`);
 };
+
+const expectUnrecognized = (port, servername) =>
+  assert.rejects(peerCN(port, servername), isUnrecognized, servername);
 
 const balanceSource = (ports) =>
   toSection({
@@ -609,14 +544,7 @@ test('server groups - https redirect answers 301', async () => {
 
 test('server groups - only /api paths are left to the API', async () => {
   const port = await reservePort();
-  const source = toSection({
-    api: { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] },
-  });
-  const prepare = async (dir) => {
-    const staticDir = path.join(dir, 'static');
-    await fsp.mkdir(staticDir);
-    await fsp.writeFile(path.join(staticDir, 'apidocs.html'), 'docs');
-  };
+  const files = { 'static/apidocs.html': 'docs' };
   const check = async () => {
     const docs = await app.request(port, { path: '/apidocs.html' });
     assert.strictEqual(docs.status, 200);
@@ -625,7 +553,7 @@ test('server groups - only /api paths are left to the API', async () => {
     assert.strictEqual(api.status, 404);
     assert.strictEqual(api.headers['content-type'], 'application/json');
   };
-  await withApp(source, check, { prepare });
+  await withApp(toSection(httpGroup(port)), check, { files });
 });
 
 test('server groups - provider thread restarts after a crash', async () => {
@@ -660,14 +588,9 @@ test('server groups - domains and wildcard certificates', async () => {
   const open = await reservePort();
   const secure = await reservePort();
   const ports = { exact, wild, rooted, open, secure };
-  const prepare = async (dir) => {
-    await writeNamedCert(dir, 'localhost', 'localhost');
-    await writeNamedCert(dir, 'wild', '*.example.com');
-    await writeNamedCert(dir, 'api', 'api.example.com');
-    const staticDir = path.join(dir, 'static');
-    await fsp.mkdir(staticDir);
-    await fsp.writeFile(path.join(staticDir, 'hello.txt'), 'hello\n');
-  };
+  const names = { wild: '*.example.com', api: 'api.example.com' };
+  const prepare = certFor({ ...LOCAL_CERT, ...names });
+  const files = { 'static/hello.txt': 'hello\n' };
   await withApp(
     domainSource(ports),
     async () => {
@@ -701,7 +624,7 @@ test('server groups - domains and wildcard certificates', async () => {
       await expectUnrecognized(secure, 'a.b.example.com');
       await expectUnrecognized(secure, 'other.test');
     },
-    { prepare },
+    { prepare, files },
   );
 });
 
@@ -719,15 +642,9 @@ const tlsGroup = (port, settings = {}) =>
 
 const ADD = readFixture('groups/add.js');
 
-const prepareApi = async (dir) => {
-  await writeNamedCert(dir, 'localhost', 'localhost');
-  const staticDir = path.join(dir, 'static');
-  await fsp.mkdir(staticDir);
-  const hello = path.join(staticDir, 'hello.txt');
-  await fsp.writeFile(hello, 'hello\n');
-  const apiDir = path.join(dir, 'api', 'math');
-  await fsp.mkdir(apiDir, { recursive: true });
-  await fsp.writeFile(path.join(apiDir, 'add.js'), ADD);
+const SECURE_API = {
+  prepare: certFor(LOCAL_CERT),
+  files: { 'static/hello.txt': 'hello\n', 'api/math/add.js': ADD },
 };
 
 const readH2 = (port, headers, payload = '') =>
@@ -829,15 +746,11 @@ test('server groups - one tls port serves h2 and websocket', async () => {
       assert.strictEqual(ws.packet.id, '1');
       assert.strictEqual(ws.packet.result, 5);
     },
-    { prepare: prepareApi },
+    SECURE_API,
   );
 });
 
-// That Metacom limits the streams too
-const hasLimits = 'limitMessages' in ServerWsTransport.prototype;
-const STREAMS = { skip: !hasLimits && 'Metacom has no limit of streams' };
-
-test('server groups - a group limits streams of HTTP/2', STREAMS, async () => {
+test('server groups - a group limits streams of HTTP/2', async () => {
   const announced = async (settings) => {
     const port = await reservePort();
     let limit = 0;
@@ -851,7 +764,7 @@ test('server groups - a group limits streams of HTTP/2', STREAMS, async () => {
       limit = remote.maxConcurrentStreams;
       session.destroy();
     };
-    await withApp(tlsGroup(port, settings), check, { prepare: prepareApi });
+    await withApp(tlsGroup(port, settings), check, SECURE_API);
     return limit;
   };
   assert.strictEqual(await announced({ maxConcurrentStreams: 7 }), 7);
@@ -859,25 +772,14 @@ test('server groups - a group limits streams of HTTP/2', STREAMS, async () => {
 });
 
 const readHttps = (port, method, route) =>
-  new Promise((resolve, reject) => {
-    const req = https.request({
-      host: '127.0.0.1',
-      port,
-      method,
-      path: route,
-      servername: 'localhost',
-      rejectUnauthorized: false,
-      headers: { Host: `localhost:${port}`, Connection: 'close' },
-      timeout: 3000,
-    });
-    req.once('response', (res) => {
-      res.resume();
-      const { statusCode: status, headers } = res;
-      res.once('end', () => resolve({ status, location: headers.location }));
-    });
-    req.once('timeout', () => req.destroy(new Error(`timeout ${port}`)));
-    req.once('error', reject);
-    req.end();
+  request(port, {
+    protocol: 'https:',
+    method,
+    path: route,
+    servername: 'localhost',
+    rejectUnauthorized: false,
+    headers: { Host: `localhost:${port}`, Connection: 'close' },
+    timeout: 3000,
   });
 
 test('server groups - balance and redirect over tls and h2', async () => {
@@ -891,7 +793,7 @@ test('server groups - balance and redirect over tls and h2', async () => {
     web: { ...secure, ports: [web], protocols: both, redirect: 'https' },
     api: { ...secure, ports: [api], protocols: ['http/1.1'] },
   });
-  const prepare = (dir) => writeNamedCert(dir, 'localhost', 'localhost');
+  const prepare = certFor(LOCAL_CERT);
   const target = `https://localhost:${api}/picked?x=1`;
   await withApp(
     source,

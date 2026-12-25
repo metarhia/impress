@@ -3,11 +3,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const cp = require('node:child_process');
 
-const { createHost, quiet } = require('./helpers/host.js');
+const { writeCert } = require('./helpers/cert.js');
+const { makeDir, removeDir } = require('./helpers/files.js');
+const { collectErrors, createHost, quiet } = require('./helpers/host.js');
 const { Cert } = require('../lib/cert.js');
 
 const WIN = process.platform === 'win32';
@@ -74,28 +75,17 @@ test('lib/cert - a late read cannot bring back a removed name', async () => {
   assert.strictEqual(reads, 2);
 });
 
-const KEY_ARGS = '-newkey rsa:2048 -nodes -days 1';
-
-const writeCert = (dir, names) => {
-  fs.mkdirSync(dir, { recursive: true });
-  const alt = names.map((name) => `DNS:${name}`).join(',');
-  const args = `-keyout key.pem -out cert.pem -subj /CN=${names[0]}`;
-  const command = `openssl req -x509 ${KEY_ARGS} ${args}`;
-  const options = { cwd: dir, stdio: 'ignore' };
-  cp.execSync(`${command} -addext subjectAltName=${alt}`, options);
-};
-
 test('lib/cert - stops serving replaced and removed names', async () => {
   if (WIN) return;
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impress-cert-'));
+  const dir = await makeDir();
   const folder = (name) => path.join(dir, 'cert', name);
   const file = (name) => path.join(folder(name), 'cert.pem');
   try {
     writeCert(folder('a'), ['a.test', 'shared.test']);
     writeCert(folder('b'), ['b.test', 'shared.test']);
     writeCert(folder('c'), ['c.test']);
-    const host = createHost({ path: dir, console: { ...quiet, log() {} } });
+    const host = createHost({ path: dir, console: quiet });
     const cert = new Cert('cert', host);
     await cert.load();
     const first = cert.contextFor('a.test');
@@ -120,22 +110,21 @@ test('lib/cert - stops serving replaced and removed names', async () => {
     assert.strictEqual(cert.contextFor('c.test'), null);
     assert.deepStrictEqual([...cert.loaded.keys()], ['a']);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 
 test('lib/cert - unusable files keep the old certificate', async () => {
   if (WIN) return;
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impress-cert-'));
+  const dir = await makeDir();
   const folder = path.join(dir, 'cert', 'a');
   const keyFile = path.join(folder, 'key.pem');
   const certFile = path.join(folder, 'cert.pem');
-  const errors = [];
-  const error = (text) => errors.push(text);
+  const { errors, console } = collectErrors();
   try {
     writeCert(folder, ['a.test']);
-    const host = createHost({ path: dir, console: { ...quiet, error } });
+    const host = createHost({ path: dir, console });
     const cert = new Cert('cert', host);
     await cert.load();
     const first = cert.contextFor('a.test');
@@ -159,17 +148,17 @@ test('lib/cert - unusable files keep the old certificate', async () => {
     assert.strictEqual(cert.contextFor('a.test'), renewed);
     assert.strictEqual(errors.length, 2);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 
 test('lib/cert - a folder added later is loaded alone', async () => {
   if (WIN) return;
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impress-cert-'));
+  const dir = await makeDir();
   const folder = (name) => path.join(dir, 'cert', name);
   try {
-    const host = createHost({ path: dir, console: { ...quiet, log() {} } });
+    const host = createHost({ path: dir, console: quiet });
     const cert = new Cert('cert', host);
     await cert.load();
     assert.strictEqual(cert.domains.size, 0);
@@ -181,6 +170,6 @@ test('lib/cert - a folder added later is loaded alone', async () => {
     assert.notStrictEqual(cert.contextFor('b.test'), null);
     assert.notStrictEqual(cert.contextFor('a.test'), null);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });

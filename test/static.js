@@ -8,12 +8,12 @@ const fsp = require('node:fs/promises');
 const http = require('node:http');
 const http2 = require('node:http2');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
 const { text: readText } = require('node:stream/consumers');
-const { request, until } = require('./helpers/app.js');
-const { createHost } = require('./helpers/host.js');
+const { listen, request, until } = require('./helpers/app.js');
+const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
+const { collectErrors, createHost, quiet } = require('./helpers/host.js');
 
 // Paths of the files that lib/static.js opens, it takes the function at load
 const opened = [];
@@ -39,9 +39,9 @@ const closed = (readable) =>
 
 // Serves the files over HTTP, those over 10 bytes are read from the disk
 const withFiles = async (files, run) => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-static-'));
+  const dir = await makeDir();
   const config = { cache: { maxFileSize: '10 b' } };
-  const console = { debug() {}, error() {} };
+  const { errors, console } = collectErrors();
   const place = new Static(
     'static',
     createHost({ path: dir, config, console }),
@@ -50,22 +50,16 @@ const withFiles = async (files, run) => {
     place.serve(req.url, req, res);
   });
   try {
-    for (const name of Object.keys(files)) {
-      const file = path.join(dir, name);
-      await fsp.mkdir(path.dirname(file), { recursive: true });
-      await fsp.writeFile(file, files[name]);
-    }
+    await writeFiles(dir, files);
     await place.load();
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const { port } = server.address();
+    const port = await listen(server);
     const get = (url, headers = {}, method = 'GET') =>
       request(port, { path: url, headers, method });
-    await run(get, place, port, server);
+    await run(get, place, errors, port, server);
   } finally {
     server.closeAllConnections();
     server.close();
-    await fsp.rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 };
 
@@ -87,7 +81,7 @@ test('lib/static load - should load static files correctly', async () => {
 
 const ABORTED = 'lib/static - an aborted download closes its file';
 test(ABORTED, { timeout: 5000 }, async () => {
-  const host = createHost({ console: { debug() {} } });
+  const host = createHost({ console: quiet });
   const files = new Static('lib', host);
   const req = { socket: new PassThrough(), url: '/file', method: 'GET' };
   const res = new PassThrough();
@@ -218,9 +212,8 @@ test('lib/static - answers pages over the cache limit', async () => {
 
 const READ_ERROR = 'lib/static - a read error closes the connection';
 test(READ_ERROR, { timeout: 5000 }, async () => {
-  const errors = [];
-  const error = (message) => errors.push(message);
-  const host = createHost({ console: { debug() {}, error } });
+  const { errors, console } = collectErrors();
+  const host = createHost({ console });
   const files = new Static('lib', host);
   const req = { socket: new PassThrough(), url: '/file', method: 'GET' };
   const res = new PassThrough();
@@ -416,18 +409,14 @@ test('lib/static - reads size and content of a file together', async () => {
 });
 
 test('lib/static - a client that is gone leaves no open file', async () => {
-  const errors = [];
-  await withFiles({ 'static/file.txt': DIGITS }, async (get, place) => {
-    place.application.console.error = (message) => errors.push(message);
+  await withFiles({ 'static/file.txt': DIGITS }, async (get, place, errors) => {
     streams.length = 0;
     const server = http.createServer((req, res) => {
       place.serve(req.url, req, res);
       // Before the file is found
       res.destroy();
     });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const { port } = server.address();
+    const port = await listen(server);
     try {
       for (const headers of [{}, { range: 'bytes=2-4' }]) {
         await assert.rejects(request(port, { path: '/file.txt', headers }));
@@ -450,10 +439,8 @@ test('lib/static - a client that is gone leaves no open file', async () => {
 
 const TAKEN = 'lib/static - a connection taken over leaves no open file';
 test(TAKEN, { timeout: 5000 }, async () => {
-  const errors = [];
   const files = { 'static/large.txt': DIGITS.repeat(65536) };
-  await withFiles(files, async (get, place, port, server) => {
-    place.application.console.error = (message) => errors.push(message);
+  await withFiles(files, async (get, place, errors, port, server) => {
     // The socket of an upgrade lives on, without a listener CONNECT ends it
     server.on('upgrade', (req, socket) => socket.on('error', () => {}));
     const last = [
@@ -481,14 +468,12 @@ test(TAKEN, { timeout: 5000 }, async () => {
 
 const CUT = 'lib/static - a file cut during its download ends the connection';
 test(CUT, { timeout: 5000 }, async () => {
-  const errors = [];
   const files = { 'static/file.txt': DIGITS, 'static/small.txt': 'small' };
-  const cut = async (get, place, port, server) => {
+  const cut = async (get, place, errors, port, server) => {
     const file = path.join(place.path, 'file.txt');
     // An error of the socket is logged by the Listener too
     server.on('clientError', (error) => errors.push(error.message));
     onOpen = (name) => fs.truncateSync(name, 12);
-    place.application.console.error = (message) => errors.push(message);
     for (const range of ['', 'Range: bytes=2-13\r\n']) {
       await fsp.writeFile(file, DIGITS);
       const socket = net.connect(port, '127.0.0.1');
@@ -511,8 +496,7 @@ test(CUT, { timeout: 5000 }, async () => {
 
 const CUT_WAITING = 'lib/static - a cut file ends a connection it waits for';
 test(CUT_WAITING, { timeout: 5000 }, async () => {
-  const errors = [];
-  const cut = async (get, place, port, server) => {
+  const cut = async (get, place, errors, port, server) => {
     const held = [];
     server.removeAllListeners('request');
     server.on('request', (req, res) => {
@@ -520,7 +504,6 @@ test(CUT_WAITING, { timeout: 5000 }, async () => {
       else place.serve(req.url, req, res);
     });
     onOpen = (name) => fs.truncateSync(name, 12);
-    place.application.console.error = (message) => errors.push(message);
     // The parser of HTTP/1 takes any version
     for (const version of ['1.1', '2.0']) {
       errors.length = 0;
@@ -557,9 +540,8 @@ const withH2 = async (place, run) => {
     accepted.push(req.stream);
     place.serve(req.url, req, res);
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const client = http2.connect(`http://127.0.0.1:${server.address().port}`);
+  const port = await listen(server);
+  const client = http2.connect(`http://127.0.0.1:${port}`);
   try {
     await run((url) => client.request({ ':path': url }), accepted);
   } finally {
@@ -571,13 +553,11 @@ const withH2 = async (place, run) => {
 
 const H2_CUT = 'lib/static - a cut file resets HTTP/2, a cancel is no error';
 test(H2_CUT, { timeout: 5000 }, async () => {
-  const errors = [];
   const files = {
     'static/file.txt': DIGITS,
     'static/large.txt': DIGITS.repeat(65536),
   };
-  const check = async (get, place) => {
-    place.application.console.error = (message) => errors.push(message);
+  const check = async (get, place, errors) => {
     await withH2(place, async (open) => {
       streams.length = 0;
       const cancelled = open('/large.txt');
@@ -634,10 +614,8 @@ test(H2_RESET, { timeout: 5000 }, async () => {
 
 const PIPELINE = 'lib/static - few replies wait on a connection of HTTP/1';
 test(PIPELINE, { timeout: 5000 }, async () => {
-  const errors = [];
   const files = { 'static/file.txt': DIGITS, 'static/small.txt': 'small' };
-  await withFiles(files, async (get, place, port) => {
-    place.application.console.error = (message) => errors.push(message);
+  await withFiles(files, async (get, place, errors, port) => {
     streams.length = 0;
     const ask = async (urls, version = '1.1') => {
       const socket = net.connect(port, '127.0.0.1');
@@ -669,7 +647,7 @@ test(PIPELINE, { timeout: 5000 }, async () => {
 
 test('lib/static - a reply that was sent does not count', async () => {
   const files = { 'static/file.txt': DIGITS };
-  await withFiles(files, async (get, place, port, server) => {
+  await withFiles(files, async (get, place, errors, port, server) => {
     place.maxPipelined = 2;
     let connections = 0;
     server.on('connection', () => connections++);

@@ -4,24 +4,14 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 
-const { Metacom } = require('metacom');
-const {
-  untilState,
-  requestStop,
-  withApp,
-  withClient,
-} = require('./helpers/services-harness.js');
-
-const connect = async (port) => {
-  const metacom = await Metacom.connect(`ws://127.0.0.1:${port}/api`);
-  await metacom.load('svc');
-  return metacom;
-};
+const { requestStop } = require('./helpers/app.js');
+const harness = require('./helpers/services-harness.js');
+const { untilState, withApp, connect, withClient } = harness;
 
 test('shutdown sends the final plain WebSocket reply', async () => {
-  const config = { 'services.js': '({ grace: 0, timeout: 10000 });' };
+  const config = { 'config/services.js': '({ grace: 0, timeout: 10000 });' };
   await withApp(async (port, app) => {
-    await withClient(connect(port), async (metacom) => {
+    await withClient(connect(port, 'svc'), async (metacom) => {
       const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
       const state = await untilState(port, (item) => item.started.length > 0);
       assert.deepStrictEqual(state.started, [20000]);
@@ -34,7 +24,7 @@ test('shutdown sends the final plain WebSocket reply', async () => {
 
 test('services cancel - a cancel packet aborts the handler', async () => {
   await withApp(async (port) => {
-    await withClient(connect(port), async (metacom) => {
+    await withClient(connect(port, 'svc'), async (metacom) => {
       const controller = new AbortController();
       const options = { signal: controller.signal, timeout: 0 };
       const call = metacom.api.svc.long({ ms: 20000 }, options);
@@ -49,7 +39,7 @@ test('services cancel - a cancel packet aborts the handler', async () => {
 
 test('services cancel - closing the connection aborts', async () => {
   await withApp(async (port) => {
-    const metacom = await connect(port);
+    const metacom = await connect(port, 'svc');
     const controller = new AbortController();
     const options = { signal: controller.signal, timeout: 0 };
     const call = metacom.api.svc.long({ ms: 20000 }, options);

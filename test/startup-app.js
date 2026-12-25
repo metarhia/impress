@@ -15,16 +15,14 @@ const FILES = {
   'api/svc/run.js': `({ access: 'public', method: async () => 'first' })`,
 };
 
-const spawn = async (files) => {
+const writeApp = async (files) => {
   const port = await app.reservePort();
-  const api = { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] };
-  const server = toSection({ api });
   const dir = await app.writeApp({
-    'config/server.js': server,
+    'config/server.js': toSection(app.httpGroup(port)),
     ...FILES,
     ...files,
   });
-  return { dir, port, running: app.spawnApp(dir) };
+  return { dir, port };
 };
 
 const answer = async (port, method) => {
@@ -43,46 +41,36 @@ const BROKEN = [
 
 for (const [name, source] of BROKEN) {
   test(`startup app - ${name} stops the start`, async () => {
-    const { dir, running } = await spawn({ 'domain/guard.js': source });
-    try {
-      const code = await app.exited(running, 20000);
-      const output = app.plain(running.state.output);
-      assert.strictEqual(code, 1, output);
-      assert.ok(!output.includes('Listen port'), output);
-      assert.ok(!output.includes('App started'), output);
-    } finally {
-      await app.removeApp(dir);
-    }
+    const { dir } = await writeApp({ 'domain/guard.js': source });
+    const { code, output } = await app.runToExit(dir, 20000);
+    assert.strictEqual(code, 1, output);
+    assert.ok(!output.includes('Listen port'), output);
+    assert.ok(!output.includes('App started'), output);
   });
 }
 
 test('startup app - one start reports every broken file', async () => {
-  const { dir, running } = await spawn({
+  const { dir } = await writeApp({
     'lib/one.js': `(() => { throw new Error('First cause'); })()`,
     'lib/two.js': `(() => { throw new Error('Second cause'); })()`,
     'domain/three.js': `(() => { throw new Error('Third cause'); })()`,
     'lib/boot/start.js': `async () => console.error('Hook has run')`,
   });
-  try {
-    assert.strictEqual(await app.exited(running, 20000), 1);
-    const output = app.plain(running.state.output);
-    for (const cause of ['First', 'Second', 'Third']) {
-      assert.ok(output.includes(`${cause} cause`), output);
-    }
-    assert.ok(!output.includes('Hook has run'), output);
-  } finally {
-    await app.removeApp(dir);
+  const { code, output } = await app.runToExit(dir, 20000);
+  assert.strictEqual(code, 1);
+  for (const cause of ['First', 'Second', 'Third']) {
+    assert.ok(output.includes(`${cause} cause`), output);
   }
+  assert.ok(!output.includes('Hook has run'), output);
 });
 
 test('startup app - a broken method is absent, the rest works', async () => {
-  const { dir, port, running } = await spawn({
+  const { dir, port } = await writeApp({
     'api/svc/broken.js': `({ access: 'public', method: async () => { } `,
     'api/svc.2/run.js': `({ access: 'public', method: } )`,
     'api/other/run.js': `({ access: 'public', method: async () => 'other' })`,
   });
-  try {
-    await app.started(running);
+  await app.useApp(dir, async (running) => {
     assert.strictEqual(await answer(port, 'other/run'), 'other');
     assert.strictEqual(await answer(port, 'svc.1/run'), 'first');
     // Version 2 is broken and does not fall back to version 1
@@ -100,8 +88,5 @@ test('startup app - a broken method is absent, the rest works', async () => {
     const isLogged = () => running.state.output.split('SyntaxError').length > 3;
     assert.ok(await app.until(isLogged, 10000), running.state.output);
     assert.strictEqual(await answer(port, 'svc/run'), 'second');
-  } finally {
-    await app.stopApp(running);
-    await app.removeApp(dir);
-  }
+  });
 });

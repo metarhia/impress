@@ -111,6 +111,32 @@ const openPlanner = () => {
   impress.planner.open();
 };
 
+const stop = async (signal = 'SIGINT', code = 0) => {
+  impress.stopping = true;
+  impress.deadline = performance.now() + impress.config.lifecycle.stop;
+  const saved = impress.planner?.close();
+  const portsClosed = new Promise((resolve) => {
+    impress.console.info('Graceful shutdown in worker 0');
+    const timeout = setTimeout(() => {
+      impress.console.error('Exit with graceful shutdown timeout');
+      resolve();
+    }, impress.config.lifecycle.stop);
+    impress.close = async () => {
+      await saved;
+      clearTimeout(timeout);
+      resolve();
+    };
+  });
+  for (const app of impress.applications.values()) {
+    for (const link of app.links.values()) {
+      const stopping = link.call('thread', 'stop');
+      stopping.catch(() => undefined);
+    }
+  }
+  await portsClosed;
+  exit(`Application server stopped by ${signal}`, code);
+};
+
 const threadUnits = (app, worker, kind) => ({
   thread: {
     started: async () => {
@@ -125,9 +151,8 @@ const threadUnits = (app, worker, kind) => ({
       for (const link of app.links.values()) link.send('thread', 'ready', {});
       openPlanner();
     },
-    terminate: async ({ code }) => {
-      process.emit('TERMINATE', code);
-    },
+    // The reply does not wait for the shutdown
+    terminate: async ({ code }) => void stop('TERMINATE', code),
   },
   planner: {
     add: (task) => impress.planner.add({ ...task, app: app.path }),
@@ -172,7 +197,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   });
   await link.open();
   app.links.set(worker, link);
-  app.threads.set(id, worker);
+  app.threads.add(id);
 
   worker.on('error', (error) => {
     impress.console.error(logText(`${error?.message ?? error}`));
@@ -228,7 +253,7 @@ const loadApplication = async (dir, master, discovered) => {
     impress.config = config;
   }
   const workers = config.workers;
-  const threads = new Map();
+  const threads = new Set();
   const pool = new WorkerPool({ size: workers.pool, timeout: workers.wait });
   const links = new Map();
   const app = { path: dir, config, threads, pool, links, ready: 0 };
@@ -263,32 +288,6 @@ const loadApplications = async () => {
   }
 };
 
-const stop = async (signal = 'SIGINT', code = 0) => {
-  impress.stopping = true;
-  impress.deadline = performance.now() + impress.config.lifecycle.stop;
-  const saved = impress.planner?.close();
-  const portsClosed = new Promise((resolve) => {
-    impress.console.info('Graceful shutdown in worker 0');
-    const timeout = setTimeout(() => {
-      impress.console.error('Exit with graceful shutdown timeout');
-      resolve();
-    }, impress.config.lifecycle.stop);
-    impress.close = async () => {
-      await saved;
-      clearTimeout(timeout);
-      resolve();
-    };
-  });
-  for (const app of impress.applications.values()) {
-    for (const link of app.links.values()) {
-      const stopping = link.call('thread', 'stop');
-      stopping.catch(() => undefined);
-    }
-  }
-  await portsClosed;
-  exit(`Application server stopped by ${signal}`, code);
-};
-
 process.removeAllListeners('warning');
 process.stdout.on('error', (error) => {
   if (impress.logger) impress.logger.toStdout = {};
@@ -299,7 +298,6 @@ process.on('uncaughtException', logError('Uncaught exception'));
 process.on('unhandledRejection', logError('Unhandled rejection'));
 process.on('SIGINT', () => stop('SIGINT'));
 process.on('SIGTERM', () => stop('SIGTERM'));
-process.on('TERMINATE', (code) => stop('TERMINATE', code));
 
 // Windows child.kill(SIGINT|SIGTERM) calls TerminateProcess and never
 // runs the handlers above. A parent can spawn with an IPC channel and

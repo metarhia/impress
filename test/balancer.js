@@ -6,8 +6,9 @@ const http = require('node:http');
 const http2 = require('node:http2');
 const net = require('node:net');
 const { once } = require('node:events');
+const { text } = require('node:stream/consumers');
 
-const { request } = require('./helpers/app.js');
+const { listen, request } = require('./helpers/app.js');
 const { Balancer } = require('../lib/balancer.js');
 
 const makeOptions = (fields = {}) => ({
@@ -17,23 +18,16 @@ const makeOptions = (fields = {}) => ({
   ...fields,
 });
 
-// The Listener of Metacom passes the connections of a port to httpServer
-const listen = async (balancer) => {
-  const server = balancer.httpServer;
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  return server.address().port;
-};
-
 const close = (balancer) =>
   new Promise((resolve) => {
     balancer.httpServer.close(resolve);
     balancer.httpServer.closeAllConnections();
   });
 
+// The Listener of Metacom passes the connections of a port to httpServer
 const withBalancer = async (fields, check) => {
   const balancer = new Balancer(makeOptions(fields));
-  const port = await listen(balancer);
+  const port = await listen(balancer.httpServer);
   try {
     await check(port);
   } finally {
@@ -47,24 +41,18 @@ const readHttp = (port, method, host, route) => {
 };
 
 // HTTP/1.0 allows a request without Host, Node.js clients always send it
-const readRaw = (port, head) =>
-  new Promise((resolve, reject) => {
-    const socket = net.connect({ host: '127.0.0.1', port });
-    const chunks = [];
-    socket.on('data', (chunk) => chunks.push(chunk));
-    socket.on('end', () => resolve(Buffer.concat(chunks).toString()));
-    socket.on('error', reject);
-    socket.end(head);
-  });
+const readRaw = (port, head) => {
+  const socket = net.connect({ host: '127.0.0.1', port });
+  socket.end(head);
+  return text(socket);
+};
 
 // Over HTTP/2 the Listener emits each request on httpServer
 const readH2 = async (balancer, headers) => {
   const server = http2.createServer((req, res) => {
     balancer.httpServer.emit('request', req, res);
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
+  const port = await listen(server);
   const session = http2.connect(`http://127.0.0.1:${port}`);
   try {
     const stream = session.request(headers);

@@ -555,6 +555,12 @@ test('config/server.js - planned threads carry owner', () => {
   assert.deepStrictEqual(owners, [true, false, false]);
 });
 
+// Errors of the configuration with these settings of the group api
+const apiErrors = (config, settings) => {
+  const api = { ...config.server.api, ...settings };
+  return collectConfigErrors({ ...config, server: { api } });
+};
+
 const CLIENT_LIMITS = {
   maxBodySize: 1000,
   maxMessageSize: 4000,
@@ -568,10 +574,7 @@ const CLIENT_LIMITS = {
 
 test('config/server.js - limits of a client are positive', async () => {
   const config = await loadConfig();
-  const withLimits = (limits) => {
-    const api = { ...config.server.api, ...limits };
-    return collectConfigErrors({ ...config, server: { api } });
-  };
+  const withLimits = (limits) => apiErrors(config, limits);
   assert.deepStrictEqual(withLimits(CLIENT_LIMITS), []);
   for (const field of Object.keys(CLIENT_LIMITS)) {
     for (const value of [0, -1, 1.5, NaN, Infinity, '1000', null]) {
@@ -617,10 +620,7 @@ test('config/server.js - threads carry limits of requests', async () => {
 
 test('config/server.js - origins holds what a browser sends', async () => {
   const config = await loadConfig();
-  const withOrigins = (origins) => {
-    const api = { ...config.server.api, origins };
-    return collectConfigErrors({ ...config, server: { api } });
-  };
+  const withOrigins = (origins) => apiErrors(config, { origins });
   const valid = [
     'https://example.com',
     'HTTPS://Example.com:8443',
@@ -667,10 +667,7 @@ test('config/server.js - origins holds what a browser sends', async () => {
 
 test('config/server.js - cors.origin is one exact origin or *', async () => {
   const config = await loadConfig();
-  const withCors = (cors) => {
-    const api = { ...config.server.api, cors };
-    return collectConfigErrors({ ...config, server: { api } });
-  };
+  const withCors = (cors) => apiErrors(config, { cors });
   const valid = [
     '*',
     'https://example.com',
@@ -707,10 +704,7 @@ test('config/server.js - cors.origin is one exact origin or *', async () => {
 
 test('config/server.js - trustedProxies holds addresses, subnets', async () => {
   const config = await loadConfig();
-  const withProxies = (trustedProxies) => {
-    const api = { ...config.server.api, trustedProxies };
-    return collectConfigErrors({ ...config, server: { api } });
-  };
+  const withProxies = (trustedProxies) => apiErrors(config, { trustedProxies });
   const valid = ['127.0.0.1', '10.0.0.0/8', '::1', 'fd00::/8', '::/0'];
   assert.deepStrictEqual(withProxies(valid), []);
   assert.deepStrictEqual(withProxies([]), []);

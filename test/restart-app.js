@@ -7,32 +7,21 @@ const path = require('node:path');
 
 const { delay, nowDate } = require('metautil');
 const app = require('./helpers/app.js');
-const { toSection } = require('./helpers/section.js');
+const { removeDir } = require('./helpers/files.js');
+const { toSection, publicMethod } = require('./helpers/section.js');
 const { call, result } = require('./helpers/services-harness.js');
 
 const LIMIT_MS = 30000;
 
-const writeApp = async (files, workers = app.WORKERS) => {
+const withApp = async (files, check, workers = app.WORKERS, prepare = null) => {
   const port = await app.reservePort();
-  const api = { host: '127.0.0.1', ports: [port], protocols: ['http/1.1'] };
   const dir = await app.writeApp({
-    'config/server.js': toSection({ api }),
+    'config/server.js': toSection(app.httpGroup(port)),
     'config/workers.js': toSection(workers),
     ...files,
   });
-  return { dir, port };
-};
-
-const withApp = async (files, check, workers) => {
-  const { dir, port } = await writeApp(files, workers);
-  const running = app.spawnApp(dir);
-  try {
-    await app.started(running, LIMIT_MS);
-    await check({ dir, port, running });
-  } finally {
-    await app.stopApp(running);
-    await app.removeApp(dir);
-  }
+  const run = (running) => check({ dir, port, running });
+  await app.useApp(dir, run, { limitMs: LIMIT_MS, prepare });
 };
 
 const readLines = async (dir, name) => {
@@ -45,9 +34,6 @@ const answer = async (port, method) => {
   if (reply?.status !== 200) return null;
   return JSON.parse(reply.text).result;
 };
-
-const publicMethod = (body) =>
-  `({ access: 'public', method: async (args) => { ${body} } });`;
 
 // Each start and ready is written down, fail.txt holds the number of
 // starts to fail
@@ -108,19 +94,14 @@ test('restart app - a thread failing while stopping stays down', async () => {
     ...BOOT,
     'lib/boot/stop.js': 'async () => { process.exit(3); }',
   };
-  const { dir } = await writeApp(files);
-  try {
-    const running = app.spawnApp(dir);
-    await app.started(running, LIMIT_MS);
+  await withApp(files, async ({ dir, running }) => {
     app.requestStop(running.child);
     const code = await app.exited(running, LIMIT_MS);
     const output = app.plain(running.state.output);
     assert.strictEqual(code, 0, output);
     assert.doesNotMatch(output, /graceful shutdown timeout/);
     assert.strictEqual((await readLines(dir, 'starts.txt')).length, 1);
-  } finally {
-    await app.removeApp(dir);
-  }
+  });
 });
 
 test('restart app - a warning at start does not stop the start', async () => {
@@ -225,7 +206,7 @@ test(START, async () => {
     ]);
     assert.strictEqual(code, 1, output);
   } finally {
-    await app.removeApp(dir);
+    await removeDir(dir);
   }
 });
 
@@ -294,23 +275,22 @@ test('restart app - a job reads its signal, timeout and grace', async () => {
     ...JOBS,
     'config/services.js': toSection({ grace: 300 }),
   };
-  const { dir, port } = await writeApp(graceful, POOL);
-  try {
-    const running = app.spawnApp(dir);
-    await app.started(running, LIMIT_MS);
-    await call(port, 'jobs/wait');
-    const isStarted = async () => (await readLines(dir, 'jobs.txt')).length;
-    assert.ok(await app.until(isStarted, 3000));
-    app.requestStop(running.child);
-    const code = await app.exited(running, LIMIT_MS);
-    assert.strictEqual(code, 0, app.plain(running.state.output));
-    const [, line] = await readLines(dir, 'jobs.txt');
-    const [reason, elapsed] = `${line}`.split(' ');
-    assert.strictEqual(reason, '503', line);
-    assert.ok(Number(elapsed) >= 280, line);
-  } finally {
-    await app.removeApp(dir);
-  }
+  await withApp(
+    graceful,
+    async ({ dir, port, running }) => {
+      await call(port, 'jobs/wait');
+      const isStarted = async () => (await readLines(dir, 'jobs.txt')).length;
+      assert.ok(await app.until(isStarted, 3000));
+      app.requestStop(running.child);
+      const code = await app.exited(running, LIMIT_MS);
+      assert.strictEqual(code, 0, app.plain(running.state.output));
+      const [, line] = await readLines(dir, 'jobs.txt');
+      const [reason, elapsed] = `${line}`.split(' ');
+      assert.strictEqual(reason, '503', line);
+      assert.ok(Number(elapsed) >= 280, line);
+    },
+    POOL,
+  );
 });
 
 test('restart app - an exclusive job holds its worker to the end', async () => {
@@ -330,28 +310,27 @@ test('restart app - an exclusive job holds its worker to the end', async () => {
 });
 
 test('restart app - an exclusive job waits for shared ones', async () => {
-  const { dir, port } = await writeApp(JOBS, { ...POOL, wait: 5000 });
-  const running = app.spawnApp(dir);
-  try {
-    await app.started(running, LIMIT_MS);
-    const shared = { name: 'a', ms: 400, exclusive: false };
-    const first = result(port, 'jobs/slow', shared);
-    const isStarted = async () => (await readLines(dir, 'slow.txt')).length;
-    assert.ok(await app.until(isStarted, 3000));
-    const second = result(port, 'jobs/slow', { ...shared, name: 'b' });
-    const hasBoth = async () => (await readLines(dir, 'slow.txt')).length > 1;
-    assert.ok(await app.until(hasBoth, 3000));
-    const alone = await result(port, 'jobs/slow', { name: 'c', ms: 0 });
-    assert.strictEqual(alone.result, 'done');
-    await Promise.all([first, second]);
-    const lines = await readLines(dir, 'slow.txt');
-    assert.deepStrictEqual(lines.slice(0, 2), ['start a', 'start b']);
-    assert.deepStrictEqual(lines.slice(2, 4).toSorted(), ['end a', 'end b']);
-    assert.deepStrictEqual(lines.slice(4), ['start c', 'end c']);
-  } finally {
-    await app.stopApp(running);
-    await app.removeApp(dir);
-  }
+  const patient = { ...POOL, wait: 5000 };
+  await withApp(
+    JOBS,
+    async ({ dir, port }) => {
+      const shared = { name: 'a', ms: 400, exclusive: false };
+      const first = result(port, 'jobs/slow', shared);
+      const isStarted = async () => (await readLines(dir, 'slow.txt')).length;
+      assert.ok(await app.until(isStarted, 3000));
+      const second = result(port, 'jobs/slow', { ...shared, name: 'b' });
+      const hasBoth = async () => (await readLines(dir, 'slow.txt')).length > 1;
+      assert.ok(await app.until(hasBoth, 3000));
+      const alone = await result(port, 'jobs/slow', { name: 'c', ms: 0 });
+      assert.strictEqual(alone.result, 'done');
+      await Promise.all([first, second]);
+      const lines = await readLines(dir, 'slow.txt');
+      assert.deepStrictEqual(lines.slice(0, 2), ['start a', 'start b']);
+      assert.deepStrictEqual(lines.slice(2, 4).toSorted(), ['end a', 'end b']);
+      assert.deepStrictEqual(lines.slice(4), ['start c', 'end c']);
+    },
+    patient,
+  );
 });
 
 // Tasks of the scheduler write their names down
@@ -391,33 +370,21 @@ const writeDueTask = async (dir) => {
 };
 
 test('restart app - a task due at the start runs after the start', async () => {
-  const { dir } = await writeApp(TASKS, POOL);
-  try {
-    await writeDueTask(dir);
-    const running = app.spawnApp(dir);
-    try {
-      await app.started(running, LIMIT_MS);
-      const isDone = async () => (await readLines(dir, 'tasks.txt')).length;
-      const done = await app.until(isDone, 5000);
-      const output = app.plain(running.state.output);
-      assert.ok(done, output);
-      assert.doesNotMatch(output, /No application/);
-      const files = await fsp.readdir(path.join(dir, 'tasks'));
-      assert.deepStrictEqual(files, []);
-    } finally {
-      await app.stopApp(running);
-    }
-  } finally {
-    await app.removeApp(dir);
-  }
+  const check = async ({ dir, running }) => {
+    const isDone = async () => (await readLines(dir, 'tasks.txt')).length;
+    const done = await app.until(isDone, 5000);
+    const output = app.plain(running.state.output);
+    assert.ok(done, output);
+    assert.doesNotMatch(output, /No application/);
+    const files = await fsp.readdir(path.join(dir, 'tasks'));
+    assert.deepStrictEqual(files, []);
+  };
+  await withApp(TASKS, check, POOL, writeDueTask);
 });
 
 test('restart app - no task runs while the server stops', async () => {
   const workers = { ...POOL, wait: 200 };
-  const { dir, port } = await writeApp(TASKS, workers);
-  try {
-    const running = app.spawnApp(dir);
-    await app.started(running, LIMIT_MS);
+  const check = async ({ dir, port, running }) => {
     await call(port, 'tasks/every');
     const isTicked = async () => (await readLines(dir, 'tasks.txt')).length;
     assert.ok(await app.until(isTicked, 5000), running.state.output);
@@ -432,7 +399,6 @@ test('restart app - no task runs while the server stops', async () => {
     assert.doesNotMatch(stopping, /No thread available|shutting down/);
     const files = await fsp.readdir(path.join(dir, 'tasks'));
     assert.strictEqual(files.length, 1);
-  } finally {
-    await app.removeApp(dir);
-  }
+  };
+  await withApp(TASKS, check, workers);
 });

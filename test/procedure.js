@@ -15,7 +15,6 @@ const DONE = 'success';
 const NO_LIMITS = { timeout: 0, queues: [], clients: [] };
 
 const createApplication = (timeouts = {}) => ({
-  finalization: false,
   calls: new Calls(),
   semaphore: createQueue({ concurrency: 10, size: 0, timeout: 0 }),
   services: { clientLimits: () => [] },

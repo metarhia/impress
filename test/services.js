@@ -3,7 +3,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
-const wt = require('node:worker_threads');
 const v8 = require('node:v8');
 const vm = require('node:vm');
 const {
@@ -432,18 +431,19 @@ test('services - unit and method queues bound concurrency', async () => {
 test('services - every registration of a unit shares its queue', async () => {
   const small = { concurrency: 1, size: 0, timeout: 10 };
   prepare({ units: { shared: { queue: small } } });
-  let release = null;
-  const hold = () =>
-    new Promise((resolve) => {
-      release = resolve;
-    });
+  const gate = Promise.withResolvers();
+  let isStarted = false;
+  const hold = () => {
+    isStarted = true;
+    return gate.promise;
+  };
   const quick = async () => 'ok';
   application.register('shared', { hold });
   application.register('shared', { quick }, { access: 'session' });
   const first = callMethod('shared', 'hold');
-  await waitFor(() => release !== null);
+  await waitFor(() => isStarted);
   await assert.rejects(callMethod('shared', 'quick'), /queue is full/);
-  release();
+  gate.resolve();
   await first;
   assert.strictEqual(await callMethod('shared', 'quick'), 'ok');
 });
@@ -492,7 +492,6 @@ const createClosing = (drain = async () => true) => {
     semaphore: createQueue(queue),
     listener: { close: step('listener') },
     server,
-    servers: [server],
     domain: { stop: step('domain') },
     db: { stop: step('storage') },
     lib: { stop: step('lib') },
@@ -504,7 +503,7 @@ const createClosing = (drain = async () => true) => {
 };
 
 const serviceOf = (closing, handler) => {
-  const limits = { timeout: 0, queues: [] };
+  const limits = { timeout: 0, queues: [], clients: [] };
   return new ServiceProcedure(handler, 'public', closing, limits);
 };
 
@@ -716,7 +715,7 @@ test('shutdown - a timed out handler is still waited for', async () => {
     await delay(80);
     finished = true;
   };
-  const limits = { timeout: 15, queues: [] };
+  const limits = { timeout: 15, queues: [], clients: [] };
   const proc = new ServiceProcedure(stubborn, 'public', closing, limits);
   const call = callProc(proc);
   await assert.rejects(call, { code: 'ETIMEOUT' });
@@ -746,7 +745,6 @@ test('shutdown - a call that starts after the abort is refused', async () => {
 test('procedure - API files read context.signal', async () => {
   const calls = new Calls();
   const app = {
-    finalization: false,
     calls,
     semaphore: createQueue(queue),
     services: { clientLimits: () => [] },
@@ -786,13 +784,13 @@ test('procedure - the gate refuses calls while finalizing', async () => {
 });
 
 const workerOf = (thread) => {
-  const previous = wt.workerData.thread;
-  wt.workerData.thread = thread;
+  const previous = application.thread;
+  application.thread = thread ?? {};
   try {
     application.createSandbox();
     return application.sandbox.application.worker;
   } finally {
-    wt.workerData.thread = previous;
+    application.thread = previous;
   }
 };
 

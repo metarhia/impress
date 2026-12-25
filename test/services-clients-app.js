@@ -3,22 +3,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 
-const { Metacom } = require('metacom');
+const { delay } = require('metautil');
 const { toSection } = require('./helpers/section.js');
 const { until } = require('./helpers/app.js');
-const {
-  sleep,
-  call,
-  result,
-  untilState,
-  withApp,
-  withClient,
-} = require('./helpers/services-harness.js');
+const harness = require('./helpers/services-harness.js');
+const { call, result, untilState, withApp, connect, withClient } = harness;
 
 const BIG = { concurrency: 8, size: 8, timeout: 500 };
 
 const servicesFile = (limits) => ({
-  'services.js': toSection({ grace: 1200, queue: BIG, ...limits }),
+  'config/services.js': toSection({ grace: 1200, queue: BIG, ...limits }),
 });
 
 // All tests connect from one address, which is one key by default.
@@ -32,13 +26,6 @@ const PER_CONNECTION = {
       return keys.get(client);
     });
   };`,
-};
-
-const connect = async (port) => {
-  const url = `ws://127.0.0.1:${port}/api`;
-  const metacom = await Metacom.connect(url);
-  await metacom.load('svc', 'who');
-  return metacom;
 };
 
 const untilStarted = (port, count) =>
@@ -60,44 +47,39 @@ const SCOPES = [
 
 for (const [scope, limits, coversEcho] of SCOPES) {
   test(`clients app - the ${scope} limit refuses a third call`, async () => {
-    const extra = servicesFile(limits);
-    await withApp(
-      async (port) => {
-        const a = await connect(port);
-        const b = await connect(port);
-        const controllers = [new AbortController(), new AbortController()];
-        try {
-          hold(a, controllers[0]);
-          hold(a, controllers[1]);
-          await untilStarted(port, 2);
-          const third = a.api.svc.long({ ms: 10 }, { timeout: 1000 });
-          await assert.rejects(third, { code: 429 });
-          const echo = a.api.svc.echo({ text: 'a' });
-          if (coversEcho) await assert.rejects(echo, { code: 429 });
-          else assert.strictEqual(await echo, 'a');
-          // another client is not affected by the first one's limit
-          assert.strictEqual(await b.api.svc.echo({ text: 'b' }), 'b');
-          const fresh = new AbortController();
-          hold(b, fresh);
-          await untilStarted(port, 3);
-          fresh.abort();
-        } finally {
-          for (const controller of controllers) controller.abort();
-          a.close();
-          b.close();
-        }
-      },
-      extra,
-      undefined,
-      PER_CONNECTION,
-    );
+    const files = { ...servicesFile(limits), ...PER_CONNECTION };
+    await withApp(async (port) => {
+      const a = await connect(port, 'svc');
+      const b = await connect(port, 'svc');
+      const controllers = [new AbortController(), new AbortController()];
+      try {
+        hold(a, controllers[0]);
+        hold(a, controllers[1]);
+        await untilStarted(port, 2);
+        const third = a.api.svc.long({ ms: 10 }, { timeout: 1000 });
+        await assert.rejects(third, { code: 429 });
+        const echo = a.api.svc.echo({ text: 'a' });
+        if (coversEcho) await assert.rejects(echo, { code: 429 });
+        else assert.strictEqual(await echo, 'a');
+        // another client is not affected by the first one's limit
+        assert.strictEqual(await b.api.svc.echo({ text: 'b' }), 'b');
+        const fresh = new AbortController();
+        hold(b, fresh);
+        await untilStarted(port, 3);
+        fresh.abort();
+      } finally {
+        for (const controller of controllers) controller.abort();
+        a.close();
+        b.close();
+      }
+    }, files);
   });
 }
 
 test('clients app - a cancel frees the slot for the same client', async () => {
   const limits = { units: { svc: { methods: { long: { client: 1 } } } } };
   await withApp(async (port) => {
-    const a = await connect(port);
+    const a = await connect(port, 'svc');
     try {
       const controller = new AbortController();
       hold(a, controller);
@@ -106,7 +88,7 @@ test('clients app - a cancel frees the slot for the same client', async () => {
       controller.abort();
       const options = { timeout: 5000 };
       for (let i = 0; i < 40; i++) {
-        await sleep(25);
+        await delay(25);
         const attempt = await a.api.svc.long({ ms: 10 }, options).then(
           (value) => value,
           (error) => error,
@@ -124,7 +106,7 @@ test('clients app - a cancel frees the slot for the same client', async () => {
 test('a 408 retains the client slot while the handler runs', async () => {
   const limits = { units: { svc: { methods: { ignore: { client: 1 } } } } };
   await withApp(async (port) => {
-    await withClient(connect(port), async (a) => {
+    await withClient(connect(port, 'svc'), async (a) => {
       await assert.rejects(a.api.svc.ignore({ ms: 1500 }), { code: 408 });
       await assert.rejects(a.api.svc.ignore({ ms: 1 }), { code: 429 });
       const state = (await result(port, 'svc/state')).result;
@@ -157,8 +139,7 @@ const LONG_ONCE = servicesFile({
 });
 
 const connectAs = async (port, user = '') => {
-  const metacom = await connect(port);
-  await metacom.load('auth');
+  const metacom = await connect(port, 'svc', 'auth');
   if (user) await metacom.api.auth.signin({ user });
   return metacom;
 };
@@ -170,7 +151,7 @@ const callLong = async (port) => {
 
 test('clients app - HTTP and WebSocket of one address share', async () => {
   await withApp(async (port) => {
-    const a = await connect(port);
+    const a = await connect(port, 'svc');
     const controller = new AbortController();
     try {
       hold(a, controller);
@@ -209,9 +190,7 @@ test('clients app - signed-in accounts are counted apart', async () => {
         bob.close();
       }
     },
-    LONG_ONCE,
-    undefined,
-    KEYED,
+    { ...LONG_ONCE, ...KEYED },
   );
 });
 
@@ -234,8 +213,6 @@ test('clients app - a sign-in during a call frees its count', async () => {
         a.close();
       }
     },
-    LONG_ONCE,
-    undefined,
-    KEYED,
+    { ...LONG_ONCE, ...KEYED },
   );
 });

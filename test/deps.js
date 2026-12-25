@@ -1,12 +1,12 @@
 'use strict';
 
 const fsp = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
 const assert = require('node:assert');
 
+const { makeDir, removeDir } = require('./helpers/files.js');
 const deps = require('../lib/deps.js');
 const { node, npm, metarhia } = deps;
 
@@ -26,7 +26,7 @@ test('lib/deps - should have correct dependencies structure', async () => {
 });
 
 test('lib/deps - impress packages load when the app has none', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-app-'));
+  const dir = await makeDir();
   try {
     await fsp.writeFile(path.join(dir, 'package.json'), '{"name":"app"}');
     const depsPath = path.join(__dirname, '../lib/deps.js');
@@ -47,6 +47,6 @@ test('lib/deps - impress packages load when the app has none', async () => {
       metavm: 'function',
     });
   } finally {
-    await fsp.rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });

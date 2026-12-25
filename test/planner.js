@@ -2,11 +2,11 @@
 
 const { test, after } = require('node:test');
 const assert = require('node:assert');
-const os = require('node:os');
 const path = require('node:path');
 const fsp = require('node:fs').promises;
 const { setTimeout: delay } = require('node:timers/promises');
 
+const files = require('./helpers/files.js');
 const { quiet } = require('./helpers/host.js');
 const { Planner } = require('../lib/planner.js');
 const { WorkerPool } = require('../lib/pool.js');
@@ -17,29 +17,33 @@ const OPTIONS = { applications: new Map(), console: quiet };
 const dirs = [];
 
 const makeDir = async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'impress-planner-'));
+  const dir = await files.makeDir();
   dirs.push(dir);
   return dir;
 };
 
 after(async () => {
-  for (const dir of dirs) await fsp.rm(dir, { recursive: true, force: true });
+  for (const dir of dirs) await files.removeDir(dir);
 });
 
 const createPlanner = async (dir = makeDir()) =>
   new Planner(await dir, CONFIG, OPTIONS);
 
 for (const size of [0, 1]) {
-  test(`scheduler keeps the active slot on refusal, size ${size}`, async () => {
+  test(`scheduler - a refusal keeps the active slot, ${size}`, async (t) => {
     const config = { concurrency: 1, size, timeout: 10 };
     const planner = await new Planner(await makeDir(), config, OPTIONS);
     const hold = Promise.withResolvers();
-    const every = { ms: 1000 };
-    const task = (id, name = 'sync') => ({ id, name, every, runCount: 0 });
-    const first = task(1);
-    const second = task(2);
-    const third = task(3);
-    const other = task(4, 'cleanup');
+    planner.open();
+    t.after(() => planner.close());
+    const add = (id, name = 'sync') => {
+      planner.restore({ id, name, every: '1d' });
+      return planner.tasks.get(id);
+    };
+    const first = add('first');
+    const second = add('second');
+    const third = add('third');
+    const other = add('other', 'cleanup');
     const calls = [];
     planner.invoke = async (job) => {
       calls.push(job.id);
@@ -51,7 +55,7 @@ for (const size of [0, 1]) {
     await planner.execute(second);
     await planner.execute(third);
     await planner.execute(other);
-    assert.deepStrictEqual(calls, [1, 4]);
+    assert.deepStrictEqual(calls, ['first', 'other']);
     assert.strictEqual(second.success, false);
     assert.match(second.error.message, size ? /timeout/ : /full/);
     assert.strictEqual(third.success, false);
@@ -61,7 +65,7 @@ for (const size of [0, 1]) {
     await planner.execute(second);
     assert.strictEqual(second.success, true);
     assert.strictEqual(second.error, null);
-    assert.strictEqual(second.result, 2);
+    assert.strictEqual(second.result, 'second');
     assert.strictEqual(second.runCount, 1);
     assert.strictEqual(planner.topics.count, 0);
   });

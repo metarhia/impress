@@ -4,7 +4,14 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 
-const quiet = { info() {}, warn() {}, error() {} };
+const quiet = { debug() {}, log() {}, info() {}, warn() {}, error() {} };
+
+// A console that keeps what is logged as an error
+const collectErrors = () => {
+  const errors = [];
+  const error = (message) => void errors.push(message);
+  return { errors, console: { ...quiet, error } };
+};
 
 // What lib/place.js and its subclasses need from the application
 const createHost = (fields = {}) => ({
@@ -16,4 +23,4 @@ const createHost = (fields = {}) => ({
   ...fields,
 });
 
-module.exports = { quiet, createHost };
+module.exports = { quiet, collectErrors, createHost };

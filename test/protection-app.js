@@ -8,14 +8,9 @@ const { Metacom } = require('metacom');
 const { until } = require('metautil');
 const { subtle } = globalThis.crypto;
 
-const {
-  call,
-  requestStop,
-  result,
-  untilState,
-  withApp,
-  withClient,
-} = require('./helpers/services-harness.js');
+const { requestStop } = require('./helpers/app.js');
+const harness = require('./helpers/services-harness.js');
+const { call, result, untilState, withApp, connect, withClient } = harness;
 const { readFixture, toSection } = require('./helpers/section.js');
 
 const START = readFixture('protection/start.js');
@@ -38,41 +33,12 @@ const FILES = {
 
 const PROTECT = ['cfg', 'part/secret', 'papi/secret', 'papi/who', 'fed'];
 const SEALED = [...PROTECT, 'shut'];
-const config = (section) => ({ 'protection.js': toSection(section) });
+const config = (section) => ({ 'config/protection.js': toSection(section) });
 
 const run = (check, section = { protect: PROTECT }) =>
-  withApp(check, config(section), null, FILES);
-
-const connect = async (port, ...units) => {
-  const metacom = await Metacom.connect(`ws://127.0.0.1:${port}/api`);
-  await metacom.load(...units);
-  return metacom;
-};
+  withApp(check, { ...FILES, ...config(section) });
 
 const UNITS = ['open', 'shut', 'part', 'cfg', 'both', 'temp', 'papi', 'fed'];
-
-test('protection app - unsealed calls to protected methods fail', async () => {
-  await run(async (port) => {
-    await withClient(connect(port, ...UNITS), async (metacom) => {
-      const { api } = metacom;
-      const refused = [
-        api.shut.ping,
-        api.part.secret,
-        api.cfg.a,
-        api.cfg.b,
-        api.both.one,
-        api.temp.one,
-        api.papi.secret,
-        api.fed.a,
-        api.fed.b,
-      ];
-      for (const method of refused) {
-        await assert.rejects(method(), { code: 'EPROTECTION' });
-      }
-      assert.deepStrictEqual(await api.open.ran(), []);
-    });
-  });
-});
 
 test('protection app - unprotected methods work unsealed', async () => {
   await run(async (port) => {
@@ -86,42 +52,13 @@ test('protection app - unprotected methods work unsealed', async () => {
   });
 });
 
-test('protection app - protected methods are refused over HTTP', async () => {
-  await run(async (port) => {
-    const names = ['shut/ping', 'part/secret', 'cfg/a', 'papi/secret', 'fed/b'];
-    for (const name of names) {
-      const reply = await call(port, name);
-      assert.strictEqual(reply.status, 403, name);
-      const { error } = JSON.parse(reply.text);
-      assert.strictEqual(error.code, 'EPROTECTION', name);
-    }
-    assert.deepStrictEqual((await result(port, 'open/ran')).result, []);
-    assert.strictEqual((await result(port, 'open/ping')).result, 'pong');
-    assert.strictEqual((await result(port, 'papi/open')).result, 'plain');
-  });
-});
-
-test('protection app - introspection stays open unless listed', async () => {
-  await run(async (port) => {
-    await withClient(connect(port, 'part', 'papi'), async (metacom) => {
-      const { part, papi } = metacom.api;
-      assert.strictEqual(typeof part.plain, 'function');
-      assert.strictEqual(typeof part.secret, 'function');
-      assert.strictEqual(typeof papi.open, 'function');
-      assert.strictEqual(typeof papi.secret, 'function');
+test('protection app - listed introspection is refused', async () => {
+  const check = async (port) => {
+    await withClient(connect(port), async (metacom) => {
+      await assert.rejects(metacom.load('part'), { code: 'EPROTECTION' });
     });
-  });
-  await run(
-    async (port) => {
-      await withClient(
-        Metacom.connect(`ws://127.0.0.1:${port}/api`),
-        async (metacom) => {
-          await assert.rejects(metacom.load('part'), { code: 'EPROTECTION' });
-        },
-      );
-    },
-    { protect: ['system/introspect'] },
-  );
+  };
+  await run(check, { protect: ['system/introspect'] });
 });
 
 test('protection app - an unregistered unit leaves no protection', async () => {
@@ -170,8 +107,8 @@ const identityHook = (body, server, other = server) => `async () => {
 `;
 
 const withProtection = async (hook, section, check) => {
-  const files = { ...FILES, 'lib/prot/start.js': hook };
-  await withApp(check, config(section), null, files);
+  const files = { ...FILES, ...config(section), 'lib/prot/start.js': hook };
+  await withApp(check, files);
 };
 
 const sealed = (server, client, protect = SEALED) => ({
@@ -209,29 +146,25 @@ test('shutdown sends the final sealed WebSocket reply', async () => {
   });`,
     server,
   );
-  const extra = {
+  const files = {
     ...config({ protect, requireKey: true }),
-    'services.js': toSection({ grace: 0, timeout: 10000 }),
+    'config/services.js': toSection({ grace: 0, timeout: 10000 }),
+    'lib/keys/start.js': hook,
   };
-  await withApp(
-    async (port, app) => {
-      await withClient(
-        open(port, sealed(server, client, protect)),
-        async (metacom) => {
-          await metacom.load('svc');
-          const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
-          await untilState(port, (state) => state.started.includes(20000));
-          assert.strictEqual(metacom.protection.endpoint.state, 'established');
-          requestStop(app.child);
-          assert.deepStrictEqual(await reply, { aborted: 503 });
-          assert.strictEqual(await app.state.exited, 0, app.state.output);
-        },
-      );
-    },
-    extra,
-    null,
-    { 'lib/keys/start.js': hook },
-  );
+  await withApp(async (port, app) => {
+    await withClient(
+      open(port, sealed(server, client, protect)),
+      async (metacom) => {
+        await metacom.load('svc');
+        const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
+        await untilState(port, (state) => state.started.includes(20000));
+        assert.strictEqual(metacom.protection.endpoint.state, 'established');
+        requestStop(app.child);
+        assert.deepStrictEqual(await reply, { aborted: 503 });
+        assert.strictEqual(await app.state.exited, 0, app.state.output);
+      },
+    );
+  }, files);
 });
 
 test('protection app - sealed calls run with the key of the peer', async () => {
@@ -349,15 +282,62 @@ test('protection app - a required session refuses a plain client', async () => {
   });
 });
 
-test('protection app - a server without identity cannot seal', async () => {
+// Nothing here changes the state of the server
+test('protection app - a server without a session of its own', async (t) => {
   const server = await createPair();
   const client = await createPair();
   await run(async (port) => {
-    await withClient(open(port, sealed(server, client)), async (metacom) => {
-      await metacom.load('shut', 'open');
-      await assert.rejects(metacom.api.shut.ping(), { code: 'EPROTECTION' });
-      assert.strictEqual(await metacom.api.open.ping(), 'pong');
-      assert.deepStrictEqual(await metacom.api.open.ran(), []);
+    await t.test('unsealed calls to protected methods fail', async () => {
+      await withClient(connect(port, ...UNITS), async (metacom) => {
+        const { api } = metacom;
+        const refused = [
+          api.shut.ping,
+          api.part.secret,
+          api.cfg.a,
+          api.cfg.b,
+          api.both.one,
+          api.temp.one,
+          api.papi.secret,
+          api.fed.a,
+          api.fed.b,
+        ];
+        for (const method of refused) {
+          await assert.rejects(method(), { code: 'EPROTECTION' });
+        }
+        assert.deepStrictEqual(await api.open.ran(), []);
+      });
+    });
+
+    await t.test('protected methods are refused over HTTP', async () => {
+      const names = ['shut/ping', 'part/secret', 'cfg/a', 'papi/secret'];
+      for (const name of [...names, 'fed/b']) {
+        const reply = await call(port, name);
+        assert.strictEqual(reply.status, 403, name);
+        const { error } = JSON.parse(reply.text);
+        assert.strictEqual(error.code, 'EPROTECTION', name);
+      }
+      assert.deepStrictEqual((await result(port, 'open/ran')).result, []);
+      assert.strictEqual((await result(port, 'open/ping')).result, 'pong');
+      assert.strictEqual((await result(port, 'papi/open')).result, 'plain');
+    });
+
+    await t.test('introspection stays open', async () => {
+      await withClient(connect(port, 'part', 'papi'), async (metacom) => {
+        const { part, papi } = metacom.api;
+        assert.strictEqual(typeof part.plain, 'function');
+        assert.strictEqual(typeof part.secret, 'function');
+        assert.strictEqual(typeof papi.open, 'function');
+        assert.strictEqual(typeof papi.secret, 'function');
+      });
+    });
+
+    await t.test('a client can not seal without an identity', async () => {
+      await withClient(open(port, sealed(server, client)), async (metacom) => {
+        await metacom.load('shut', 'open');
+        await assert.rejects(metacom.api.shut.ping(), { code: 'EPROTECTION' });
+        assert.strictEqual(await metacom.api.open.ping(), 'pong');
+        assert.deepStrictEqual(await metacom.api.open.ran(), []);
+      });
     });
   });
 });
