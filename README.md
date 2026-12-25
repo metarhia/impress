@@ -121,6 +121,13 @@ the first ten mismatches. A result that does not match `returns` is a fault
 of the server and is answered 500. A timeout keeps 408 and its message,
 and a call refused for missing protection keeps `EPROTECTION`.
 
+Impress writes the message of a failed job or task or of an uncaught error to
+the log on one line of at most 1000 characters. Line breaks and other control
+characters, which a client can send in its arguments, are escaped as `\u{a}`,
+also in URLs and in the names of fields that did not match. The answer to the
+client keeps these names as they are. What the application itself writes with
+`console` stays as it is.
+
 ## Configuration
 
 Put application settings in `application/config`. The required sections are

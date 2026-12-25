@@ -582,3 +582,23 @@ test('lib/planner - close stops the timers and keeps the files', async (t) => {
   const ids = [every, later, added].map((id) => `${id}.json`).toSorted();
   assert.deepStrictEqual(files, ids);
 });
+
+test('lib/planner - arguments of a task stay on one line', async (t) => {
+  const { planner, errors } = await mockPlanner(t, THURSDAY);
+  planner.invoke = async ({ args }) => {
+    throw new Error(`No room ${args.name}`);
+  };
+  const args = { name: `a\r\n\x9b2K\u2028${'x'.repeat(5000)}` };
+  const id = await planner.add({ ...once('1h'), args, run: 'lib.every' });
+  t.mock.timers.tick(HOUR);
+  await settle(() => errors.length === 1);
+  planner.fail(planner.tasks.get(id), 'No thread');
+  const lines = errors.map((message) => message.split('\n')[0]);
+  assert.ok(lines[0].startsWith('Error: No room a\\u{d}\\u{a}\\u{9b}2K'));
+  assert.ok(lines[1].startsWith(`No thread, can't execute: once (${id})`));
+  for (const line of lines) {
+    assert.ok(!/[\p{Cc}\p{Zl}]/u.test(line), line);
+    assert.ok(line.length < 1100, `${line.length}`);
+  }
+  await planner.stop();
+});

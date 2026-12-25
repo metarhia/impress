@@ -54,6 +54,11 @@
   number of the others.
 - Give clients at most half of the time that is left in `lifecycle.stop` to
   take their replies, so the `stop` hooks run in the rest.
+- Log an uncaught error of a class with any name and a thrown value that is no
+  error. They were logged as `Unknown`.
+- Escape control characters in the log and cut texts at 1000 characters: the
+  messages of failed jobs, tasks and uncaught errors, the URL and the method of
+  requests for static files and the names of fields that did not match.
 - Check the session of a call again after it has waited in a queue or for
   the guard. A call whose session was deleted, has expired or was replaced
   on its connection gets 403, and a newer session of the connection stays.

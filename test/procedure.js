@@ -297,3 +297,21 @@ test('the answer to wrong arguments names a few mismatches', async () => {
   const short = await proc.invoke({}, { list: [1, 2] });
   assert.match(short.message, /"list\[1\]" not of expected type: string$/);
 });
+
+test('wrong arguments are named as they are, but not in the log', async () => {
+  const persian = '\u0646\u0645\u06cc\u200c\u0634\u0648\u062f';
+  const script = () => ({
+    parameters: { text: { type: 'string', validate: () => `${persian}\nb` } },
+    method: async () => DONE,
+  });
+  const proc = new Procedure(script, 'method', createApplication());
+  const error = await proc.invoke({}, { text: 'a' });
+  assert.ok(error.message.endsWith(`${persian}\nb`), error.message);
+  const name = 'a\r\n\x1b[2Kb';
+  const named = await proc.invoke({}, { text: 'a', [name]: 1 });
+  assert.ok(named.message.includes(name), named.message);
+  const [line, ...frames] = named.stack.split('\n');
+  assert.ok(line.includes('a\\u{d}\\u{a}\\u{1b}[2Kb'), line);
+  assert.ok(frames.length > 0);
+  assert.ok(frames.every((frame) => frame.startsWith('    at ')));
+});

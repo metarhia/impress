@@ -13,6 +13,7 @@ const { toSection } = require('./helpers/section.js');
 const harness = require('./helpers/services-harness.js');
 const { call, withApp, withClient } = harness;
 
+// The newer Metacom, which escapes its own lines too
 const hasMessageLimits = 'limitMessages' in ServerWsTransport.prototype;
 
 // Text of a thrown error that must stay in the log
@@ -92,6 +93,86 @@ test('calls app - thrown errors keep their text only with a code', async () => {
     });
   };
   await withApp(check, {}, undefined, ERROR_FILES);
+});
+
+const FORGED = 'x\r\n23:00:00  W1  info  Forged line\x1b[2K';
+
+const LOG_FILES = {
+  'lib/svc/start.js': 'async () => {};',
+  'lib/jobs.js': `({
+    fail: async ({ text }) => {
+      throw new Error('Job of ' + text);
+    },
+  });`,
+  'api/log/job.js': method(
+    `return application.invoke({ method: 'lib.jobs.fail', args });`,
+  ),
+  'api/log/late.js': method(`
+    setTimeout(() => {
+      throw new Error('Late for ' + args.text);
+    }, 0);
+    return 'ok';
+  `),
+};
+
+const LOG_TEST = 'calls app - failed jobs and uncaught errors leave own lines';
+test(LOG_TEST, async () => {
+  const workers = { 'workers.js': toSection({ ...app.WORKERS, pool: 1 }) };
+  const check = async (port, running) => {
+    const isForged = () => {
+      const lines = running.state.output.split('\n');
+      return lines.some((line) => line.startsWith('23:00:00  W1  info'));
+    };
+    const escaped = 'x\\u{d}\\u{a}23:00:00  W1  info  Forged line\\u{1b}[2K';
+    await call(port, 'log/late', { text: FORGED });
+    const late = `uncaughtException: Error: Late for ${escaped}`;
+    assert.ok(await logged(running, late), running.state.output);
+    assert.ok(!isForged(), running.state.output);
+    await call(port, 'log/job', { text: FORGED });
+    const job = `Error: Job of ${escaped}`;
+    assert.ok(await logged(running, job), running.state.output);
+    // The method that waited for the job fails too, Metacom logs that
+    if (hasMessageLimits) assert.ok(!isForged(), running.state.output);
+  };
+  await withApp(check, workers, undefined, LOG_FILES);
+});
+
+const UNCAUGHT_FILES = {
+  'api/late/fail.js': method(`
+    class NotFound extends Error {}
+    const values = {
+      named: new NotFound('No room'),
+      text: 'only a text',
+      object: args,
+      broken: { get name() { throw new Error('No name'); } },
+    };
+    setTimeout(() => {
+      throw values[args.kind];
+    }, 0);
+    Promise.reject();
+    return 'ok';
+  `),
+};
+
+test('calls app - an uncaught value of any kind is in the log', async () => {
+  const check = async (port, running) => {
+    // The name of a warning that is not logged, here in arguments
+    const name = 'ExperimentalWarning';
+    for (const kind of ['named', 'text', 'object', 'broken']) {
+      await call(port, 'late/fail', { kind, name, message: 'an object' });
+    }
+    const expected = [
+      'uncaughtException: Error: No room',
+      'uncaughtException: only a text',
+      'uncaughtException: an object',
+      'uncaughtException: [object Object]',
+      'unhandledRejection: Error: Unknown',
+    ];
+    for (const text of expected) {
+      assert.ok(await logged(running, text), running.state.output);
+    }
+  };
+  await withApp(check, {}, undefined, UNCAUGHT_FILES);
 });
 
 const GUARD = `async () => {

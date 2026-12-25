@@ -689,6 +689,24 @@ test('lib/static - a reply that was sent does not count', async () => {
   });
 });
 
+test('lib/static - a request leaves one line in the log', async () => {
+  const lines = [];
+  await withFiles({ 'static/file.txt': DIGITS }, async (get, place) => {
+    place.application.console.debug = (message) => lines.push(message);
+    await withH2(place, async (open) => {
+      // HTTP/2 lets bytes over 0x7f pass, 0x9b begins a terminal code
+      const url = `/a\x9b2J\x85${'x'.repeat(5000)}`;
+      assert.match(await readText(open(url)), /404/);
+    });
+    await get('/file.txt?v=1');
+  });
+  const fields = lines[0].split('\t');
+  assert.strictEqual(fields.length, 4);
+  assert.ok(fields[2].startsWith('/a\\u{9b}2J\\u{85}xxx'), fields[2]);
+  assert.ok(fields[2].length < 1100, `${fields[2].length}`);
+  assert.strictEqual(lines[1], '127.0.0.1\tGET\t/file.txt?v=1\t200');
+});
+
 const linked = { skip: process.platform === 'win32' };
 test('lib/static - checks a link that replaced a file', linked, async () => {
   const files = {

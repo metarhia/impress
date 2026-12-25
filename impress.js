@@ -9,10 +9,11 @@ const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { isError, delay } = require('metautil');
+const { delay } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
+const { logText, errorText } = require('./lib/log.js');
 const { Planner } = require('./lib/planner.js');
 const { WorkerPool, runOnPool } = require('./lib/pool.js');
 const configLib = require('./lib/config.js');
@@ -91,11 +92,12 @@ const exit = async (message, code) => {
 };
 
 const logError = (type) => (caught) => {
-  const error = isError(caught) ? caught : new Error('Unknown');
-  if (error.name === 'ExperimentalWarning') return;
-  const msg = error.stack || error.message || 'exit';
-  impress.console.error(`${type}: ${msg}`);
-  if (type === 'warning') return;
+  const error = caught ?? new Error('Unknown');
+  const isWarning = type === 'warning';
+  // Node.js makes warnings, any other value can come from a client
+  if (isWarning && error.name === 'ExperimentalWarning') return;
+  impress.console.error(`${type}: ${errorText(error)}`);
+  if (isWarning) return;
   if (impress.initialization) exit('Can not start Application server', 1);
 };
 
@@ -174,7 +176,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   app.threads.set(id, worker);
 
   worker.on('error', (error) => {
-    impress.console.error(error.message);
+    impress.console.error(logText(`${error?.message ?? error}`));
   });
 
   // A thread that fails is started again, after a pause if it failed
