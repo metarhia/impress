@@ -40,7 +40,6 @@ import {
   CacheConfig,
 } from './config';
 import { Application, Context } from './core';
-import * as _config from 'metaconfiguration';
 import * as _metautil from 'metautil';
 import * as _metavm from 'metavm';
 import * as _metacom from 'metacom';
@@ -67,7 +66,6 @@ declare global {
   }
 
   namespace metarhia {
-    const config: typeof _config;
     const metautil: typeof _metautil;
     const metavm: typeof _metavm;
     const metacom: typeof _metacom;

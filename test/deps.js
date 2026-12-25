@@ -3,10 +3,11 @@
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { Worker } = require('node:worker_threads');
 const { test } = require('node:test');
 const assert = require('node:assert');
 
-const { makeDir, removeDir } = require('./helpers/files.js');
+const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
 const deps = require('../lib/deps.js');
 const { node, npm, metarhia } = deps;
 
@@ -19,10 +20,47 @@ test('lib/deps - should have correct dependencies structure', async () => {
   assert.strictEqual(node['node:test'], undefined);
   assert.strictEqual(typeof npm, 'object');
   assert.strictEqual(npm.ws, undefined);
-  assert.strictEqual(typeof npm.jsYaml, 'object');
   assert.strictEqual(typeof metarhia, 'object');
   assert.strictEqual(typeof metarhia.metaschema, 'object');
   assert.strictEqual(deps.notLoaded instanceof Set, true);
+});
+
+// Threads with code of the application, as the main thread describes them
+const THREADS = [
+  [{ kind: 'server', thread: { application: true } }, 'ready'],
+  [{ kind: 'worker', thread: null }, 'ready'],
+];
+
+const readPackages = (dir, workerData) =>
+  new Promise((resolve, reject) => {
+    const file = JSON.stringify(path.join(__dirname, '../lib/deps.js'));
+    const code = `
+      const { parentPort } = require('node:worker_threads');
+      process.cwd = () => ${JSON.stringify(dir)};
+      const { npm, metarhia } = require(${file});
+      const metacom = typeof metarhia.metacom.Server;
+      parentPort.postMessage([npm.smallPackage?.state ?? 'none', metacom]);
+    `;
+    const worker = new Worker(code, { eval: true, workerData });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+  });
+
+test('lib/deps - packages of the application load as npm', async () => {
+  const dir = await makeDir();
+  try {
+    await writeFiles(dir, {
+      'package.json': '{ "dependencies": { "small-package": "1.0.0" } }',
+      'node_modules/small-package/package.json': '{ "main": "index.js" }',
+      'node_modules/small-package/index.js': `exports.state = 'ready';`,
+    });
+    for (const [workerData, expected] of THREADS) {
+      const loaded = await readPackages(dir, workerData);
+      assert.deepStrictEqual(loaded, [expected, 'function']);
+    }
+  } finally {
+    await removeDir(dir);
+  }
 });
 
 test('lib/deps - impress packages load when the app has none', async () => {

@@ -95,16 +95,19 @@ const group = {
   'origins?': { array: origin, nullable: false },
   'trustedProxies?': { array: proxy, nullable: false },
   'maxBodySize?': positive,
+  'maxInitialBodySize?': positive,
   'maxMessageSize?': positive,
   'maxTextSize?': positive,
   'maxInitialTextSize?': positive,
   'maxInitialBinarySize?': positive,
+  'maxInitialUnclaimedBytes?': positive,
   'messageTimeout?': positive,
   'maxCalls?': positive,
   'maxMalformedPackets?': positive,
   // The next request can come just before the end of the last reply
   'maxPipelined?': { ...positive, min: 2 },
   'maxConcurrentStreams?': positive,
+  'maxConnections?': positive,
 };
 
 module.exports = { type: 'object', key: 'string', value: group };

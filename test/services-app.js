@@ -79,10 +79,11 @@ test('services app - session access is enforced', async () => {
   });
 });
 
-test('services app - timeout answers 408 and aborts the handler', async () => {
+test('services app - timeout answers 504 and aborts the handler', async () => {
   await withApp(async (port) => {
     const reply = await call(port, 'svc/slow', { ms: 3000 });
-    assert.strictEqual(reply.status, 408);
+    assert.strictEqual(reply.status, 504);
+    assert.strictEqual(JSON.parse(reply.text).error.code, 408);
     await delay(50);
     const state = await result(port, 'svc/state');
     assert.deepStrictEqual(state.result.aborted, ['ETIMEOUT']);

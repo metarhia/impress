@@ -80,7 +80,8 @@ test('calls app - thrown errors keep their text only with a code', async () => {
     assert.deepStrictEqual(result, { status: 500, ...hidden });
     assert.ok(await logged(running, 'Invalid result type'));
     const slow = await readError(port, 'err/slow');
-    assert.strictEqual(slow.status, 408);
+    assert.strictEqual(slow.status, 504);
+    assert.strictEqual(slow.code, 408);
     assert.strictEqual(slow.message, 'Timeout of 50ms reached');
     await withClient(connect(port, 'err'), async (metacom) => {
       await assert.rejects(metacom.api.err.thrown(), hidden);
@@ -276,11 +277,11 @@ const JOB_FILES = {
   ),
 };
 
-test('calls app - a job that runs out of time is answered 408', async () => {
+test('calls app - a job that runs out of time is answered 504', async () => {
   const check = async (port, running) => {
     const slow = await readError(port, 'job/run', { job: 'slow' });
     const message = 'Timeout of 50ms reached';
-    assert.deepStrictEqual(slow, { status: 408, message, code: 408 });
+    assert.deepStrictEqual(slow, { status: 504, message, code: 408 });
     // Another error with the code of a timeout can tell about the host
     const hidden = { message: 'Internal Server Error', code: 500 };
     for (const job of ['dns', 'forged']) {
@@ -382,6 +383,43 @@ test('calls app - a server group limits body and message', async () => {
   };
   const groups = limited({ maxBodySize: 1000, maxMessageSize: 2000 });
   await withApp(check, ECHO, groups);
+});
+
+test('calls app - a visitor without a session sends less', async () => {
+  const check = async (port) => {
+    const small = await call(port, 'net/size', { text: 'x'.repeat(100) });
+    assert.strictEqual(JSON.parse(small.text).result, 100);
+    const large = await call(port, 'net/size', { text: 'x'.repeat(1000) });
+    assert.strictEqual(large.status, 413);
+  };
+  const groups = limited({ maxBodySize: 5000, maxInitialBodySize: 500 });
+  await withApp(check, ECHO, groups);
+});
+
+test('calls app - a server group limits its connections', async () => {
+  const check = async (port) => {
+    const connectTo = async () => {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.on('error', () => {});
+      await once(socket, 'connect');
+      return socket;
+    };
+    const open = await connectTo();
+    const extra = await connectTo();
+    const signal = AbortSignal.timeout(3000);
+    await once(extra, 'close', { signal });
+    assert.strictEqual(open.destroyed, false);
+    open.destroy();
+    await once(open, 'close', { signal });
+    const isServed = async () => {
+      const reply = await call(port, 'net/size', { text: 'a' }).catch(
+        () => null,
+      );
+      return reply?.status === 200;
+    };
+    assert.ok(await app.until(isServed, 3000));
+  };
+  await withApp(check, ECHO, limited({ maxConnections: 1 }));
 });
 
 test('calls app - a server group limits waiting files', async () => {

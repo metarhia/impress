@@ -20,8 +20,9 @@ Use Node.js 22 or later. While testing this branch, use the latest Metacom
 server and the client. Impress loads the application's copy first. Rebuild
 any bundled clients.
 
-This branch pins MetaSchema `9ca670a` for strict records, dictionary keys
-and bounded integers. The published 2.2.2 lacks these declarations.
+This branch takes MetaSchema from its `master` for strict records, dictionary
+keys and bounded integers. The published 2.2.2 lacks these declarations.
+`package-lock.json` holds the tested revision.
 It also needs Metautil 6 from its branch
 [shared-utilities](https://github.com/metarhia/metautil/pull/364), which is
 not published yet. All packages here share it through `overrides` of
@@ -102,12 +103,13 @@ includes exceptions with a code of their own that are not made with the
 timeout of `node:dns`, an error of a database driver, or one that
 `application.invoke` or another server has answered. Catch such an error and
 return or throw your own to tell the client about it. Only a job that runs out
-of `workers.timeout` is answered 408 without that, like a method.
+of `workers.timeout` is answered as a timeout without that, like a method.
 
-A method or a job can go on after its caller got 408, and a browser may send
-an HTTP request again that was answered with this status. For work that must
-not be done twice, take a key from the client and keep it with the result, or
-catch the timeout of the job and return an error of your own.
+When a method or a job runs out of time, the client gets an error with the code
+`408`. Over HTTP the status of the reply is 504 and only the body has the code
+`408`, since that status would let a browser send the request again by itself.
+The work can still go on after this answer. For work that must not be done
+twice, take a key from the client and keep it with the result.
 
 ```js
 ({
@@ -123,7 +125,7 @@ catch the timeout of the job and return an error of your own.
 
 Arguments that do not match `parameters` are answered with code 400 and
 the first ten mismatches. A result that does not match `returns` is a fault
-of the server and is answered 500. A timeout keeps 408 and its message,
+of the server and is answered 500. A timeout keeps the code 408 and its message,
 and a call refused for missing protection keeps `EPROTECTION`.
 
 Impress writes the message of a failed job or task or of an uncaught error to
@@ -164,7 +166,7 @@ the host that the request names, so list your `domains` when a shared cache
 stands in front of them. Another host is then answered 421, and one that is
 not a name or an address 400.
 `timeouts.request` of the group limits the execution of its methods. A
-method that runs out of time is answered with 408.
+method that runs out of time is answered with the code 408.
 
 Impress reads `key.pem` and `cert.pem` from each folder under `cert`.
 It handles changes in order within each folder. If either file is removed,
@@ -196,16 +198,21 @@ connections and reads the header only from a listed address. See
 A group can also limit what a client sends. Absent fields leave the defaults
 of Metacom:
 
-- `maxBodySize`: bytes of an HTTP body, a longer one is answered 413.
+- `maxBodySize`: bytes of an HTTP body, 4 MiB by default, a longer one is
+  answered 413, and `maxInitialBodySize` the same for a request without the
+  cookie of a session that Metacom keeps in the memory of the process, 256 KiB.
+  An application whose clients send more over HTTP before that raises it.
 - `maxMessageSize`: bytes of any WebSocket message, 16 MiB by default.
 - `maxTextSize`: bytes of a WebSocket text message, 4 MiB by default, and
   `maxInitialTextSize` the same before the client has a session, 256 KiB.
 - `maxInitialBinarySize`: bytes of a binary WebSocket message before the
   client has a session, 1 MiB by default.
+- `maxInitialUnclaimedBytes`: bytes of uploads that no method has taken yet from
+  a client without a session, 4 MiB by default.
 - `messageTimeout`: milliseconds in which a WebSocket message that has begun,
   in one frame or in many, ends or brings 64 KiB more, 30000 by default.
-  Replies and events that wait for a slow client have to move by 1 MiB, or all
-  of them, in each 16 of these times.
+  Events and replies, those over HTTP too, that wait for a slow client have to
+  move by 1 MiB, or all of them, in each 16 of these times.
 - `maxCalls`: calls in flight of one connection, one more is answered 429.
   `client` of `services.js` counts those of a visitor over all connections.
 - `maxMalformedPackets`: packets that break the protocol, the next one closes
@@ -213,6 +220,10 @@ of Metacom:
 - `maxConcurrentStreams`: requests of one HTTP/2 connection without a whole
   reply, 100 by default. The client is told the number and lets the next ones
   wait. It holds for balance and redirect groups too.
+- `maxConnections`: open TCP connections of one thread of the group on all its
+  ports, whatever their protocol. One more is closed at once. There is no limit
+  by default. It does not tell visitors apart, so leave a limit for each address
+  to the proxy in front, such as `limit_conn` of nginx.
 
 Past a limit of a WebSocket message the connection is closed. A connection
 without any traffic is pinged and closed when it does not answer, one that
@@ -227,7 +238,9 @@ can meet it.
 `cors.origin` names the origin whose pages may read HTTP replies. When it is
 set and not `'*'`, only pages of that origin may open a WebSocket too. Pages
 that Impress serves itself are then refused with 403, unless `cors.origin` is
-their own origin. List every origin in `origins`:
+their own origin. Pages of any site can still call methods over HTTP, without
+seeing the reply. List in `origins` every origin that may do either, the own
+one included. Others are answered 403:
 
 ```js
 ({
@@ -249,10 +262,8 @@ sandboxed frame, whose origin is `null`, and a page opened from a local file,
 which has no origin that can be listed. A client that sends no `Origin`, as
 programs other than browsers do, is accepted.
 
-`maxTextSize`, `maxInitialTextSize`, `maxInitialBinarySize`,
-`messageTimeout`, `maxCalls`, `maxMalformedPackets`, `maxConcurrentStreams`
-and the check of origins need a Metacom that knows them. An older one ignores
-them and has other defaults.
+The limits of a client and of connections and the check of origins need a
+Metacom that knows them. An older one ignores them and has other defaults.
 
 The built-in provider in `api.auth.provider` makes tokens of `length` from
 `characters` in `sessions.js`, the last four being a checksum with `secret`.
@@ -415,9 +426,10 @@ without the file, and `0` switches it off. Durations are in milliseconds.
    queue at that scope or above it.
 4. Cancellation, disconnect, timeout and shutdown reach `context.signal`.
    A queued cancellation immediately frees its place. A timeout aborts the
-   signal with `ETIMEOUT` and returns 408. Running handlers retain their
-   queue slots and client counts until they settle. Pass the signal to
-   cancellable operations and finish any pending cleanup before returning.
+   signal with `ETIMEOUT` and answers with the code 408. Running handlers
+   retain their queue slots and client counts until they settle. Pass the
+   signal to cancellable operations and finish any pending cleanup before
+   returning.
 
 Shutdown rejects new and queued calls with 503. Active handlers get `grace`
 milliseconds to finish, then receive an abort with code 503. The default

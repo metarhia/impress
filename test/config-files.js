@@ -563,10 +563,12 @@ const apiErrors = (config, settings) => {
 
 const CLIENT_LIMITS = {
   maxBodySize: 1000,
+  maxInitialBodySize: 500,
   maxMessageSize: 4000,
   maxTextSize: 2000,
   maxInitialTextSize: 1000,
   maxInitialBinarySize: 3000,
+  maxInitialUnclaimedBytes: 5000,
   messageTimeout: 500,
   maxCalls: 10,
   maxMalformedPackets: 1,
@@ -602,7 +604,7 @@ test('config/server.js - planned threads carry limits and origins', () => {
 
 test('config/server.js - threads carry limits of requests', async () => {
   const config = await loadConfig();
-  const least = { maxPipelined: 2, maxConcurrentStreams: 1 };
+  const least = { maxPipelined: 2, maxConcurrentStreams: 1, maxConnections: 1 };
   for (const field of Object.keys(least)) {
     const plan = (value) => {
       const api = { ports: [8001], protocols: HTTP, [field]: value };

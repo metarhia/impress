@@ -93,9 +93,9 @@ test('sessions app - a group deadline limits API methods', async () => {
   };
   const check = async (port) => {
     const api = await call(port, 'work/slow');
-    assert.strictEqual(api.status, 408, api.text);
+    assert.strictEqual(api.status, 504, api.text);
     const service = await call(port, 'svc/slow', { ms: 2000 });
-    assert.strictEqual(service.status, 408, service.text);
+    assert.strictEqual(service.status, 504, service.text);
   };
   await withApp(check, files, groups);
 });

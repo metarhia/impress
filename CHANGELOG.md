@@ -45,7 +45,10 @@
   error of a driver, are answered 500 like those without one. So are those
   with the code `ETIMEOUT` or `EPROTECTION` that Metacom has not made, such as
   a timeout of `node:dns`. A job of `application.invoke` that runs out of time
-  is answered 408, like a method.
+  is answered as a timeout, like a method.
+- Breaking: answer a call over HTTP that runs out of time with the status 504.
+  The status 408 let a browser send the request again by itself. The code in
+  the body stays 408, and so does that over WebSocket.
 - Tell an error that a method or the guard returns from data by its type. An
   object with the fields of an error is a result and is checked by `returns`.
   The class of an error can have any name.
@@ -69,8 +72,9 @@
 - Log an uncaught error of a class with any name and a thrown value that is no
   error. They were logged as `Unknown`.
 - Escape control characters in the log and cut texts at 1000 characters: the
-  messages of failed jobs, tasks and uncaught errors, the URL and the method of
-  requests for static files and the names of fields that did not match.
+  messages of failed jobs, tasks and uncaught errors, the URL of requests for
+  static files and the names of fields that did not match. The method of such a
+  request is cut at 200 characters.
 - Check the session of a call again after it has waited in a queue or for
   the guard. A call whose session was deleted, has expired or was replaced
   on its connection gets 403, and a newer session of the connection stays.
@@ -137,9 +141,13 @@
   to Metacom.
 - Add optional `maxCalls`, `maxMalformedPackets` and `origins` to server
   groups. Without `origins` a single `cors.origin` also decides which pages
-  may open a WebSocket.
-- Add optional `maxInitialBinarySize` and `maxConcurrentStreams` to server
-  groups and pass them to Metacom.
+  may open a WebSocket. With it pages of other origins can not call methods
+  over HTTP either.
+- Add optional `maxInitialBodySize`, `maxInitialBinarySize`,
+  `maxInitialUnclaimedBytes`, `maxConcurrentStreams` and `maxConnections` to
+  server groups and pass them to Metacom. An HTTP body has at most 256 KiB
+  unless the request belongs to a session in memory or the group raises
+  `maxInitialBodySize`.
 - Breaking: `client` limits of `services.js` count calls per visitor across
   HTTP requests and WebSocket connections. `application.setLimitKey(fn)`
   can name the visitor, for example by account. The default is the IPv4
@@ -171,6 +179,9 @@
 - Scheduler: run tasks for a weekday or a later date. A task without an
   interval runs once and is removed, the current minute is due. Log a task
   that is removed at start because its moment has passed.
+- Remove `metarhia.config` from the types. Application code never had it.
+- Remove the dependency `js-yaml`, which Impress did not use. An application
+  that uses it lists it in its own `package.json`.
 - Load the other files of a directory when one file of `api`, `lib`, `db`,
   `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
 - Use the highest API version with methods for unversioned calls,
@@ -208,7 +219,7 @@
   application thread can own storage.
 - Add optional `config/services.js`. Check per-client limits before admission,
   then acquire method, unit and application slots in that order. Return 429
-  on client overflow. Cancel queued calls immediately. A 408 aborts
+  on client overflow. Cancel queued calls immediately. A timeout aborts
   `context.signal` and the handler keeps its slots until it settles.
 - Reject new and queued calls on shutdown. Give active handlers a grace
   period, abort remaining work and wait for cleanup before stopping storage.

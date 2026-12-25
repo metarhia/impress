@@ -9,11 +9,10 @@ const path = require('node:path');
 
 const { Config } = require('metaconfiguration');
 const metavm = require('metavm');
-const { until } = require('metautil');
+const { until, toLogLine, errorToLog } = require('metautil');
 const { Logger } = require('metalog');
 const { MetacomPeer } = require('metacom');
 
-const { logText, errorText } = require('./lib/log.js');
 const { Planner } = require('./lib/planner.js');
 const { WorkerPool, runOnPool } = require('./lib/pool.js');
 const configLib = require('./lib/config.js');
@@ -95,7 +94,7 @@ const logError = (type) => (caught) => {
   const isWarning = type === 'warning';
   // Node.js makes warnings, any other value can come from a client
   if (isWarning && error.name === 'ExperimentalWarning') return;
-  impress.console.error(`${type}: ${errorText(error)}`);
+  impress.console.error(`${type}: ${errorToLog(error)}`);
   if (isWarning) return;
   if (impress.initialization) exit('Can not start Application server', 1);
 };
@@ -200,7 +199,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   app.threads.add(id);
 
   worker.on('error', (error) => {
-    impress.console.error(logText(`${error?.message ?? error}`));
+    impress.console.error(toLogLine(`${error?.message ?? error}`, 1000));
   });
 
   // A thread that fails is started again, after a pause if it failed

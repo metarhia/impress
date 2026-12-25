@@ -103,7 +103,7 @@ test('clients app - a cancel frees the slot for the same client', async () => {
   }, servicesFile(limits));
 });
 
-test('a 408 retains the client slot while the handler runs', async () => {
+test('a timeout retains the client slot while the handler runs', async () => {
   const limits = { units: { svc: { methods: { ignore: { client: 1 } } } } };
   await withApp(async (port) => {
     await withClient(connect(port, 'svc'), async (a) => {
