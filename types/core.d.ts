@@ -33,6 +33,15 @@ export interface InvokeTarget {
   exclusive?: boolean;
 }
 
+export interface ProviderTarget {
+  // The package of the protocol provider, as in dependencies
+  name: string;
+  // An own function of its handler except connection, datagram and stop
+  method: string;
+  // Its only argument, data that v8.serialize takes, up to 32 MiB of it
+  args?: unknown;
+}
+
 export interface StaticFile {
   data: Buffer | null;
   stat: object | null;
@@ -102,6 +111,11 @@ export interface Application extends EventEmitter {
   introspect: (units: Array<string>) => Promise<object>;
   // Rejects with ENOTHREAD if the pool cannot supply a worker
   invoke: (target: InvokeTarget) => Promise<unknown>;
+  // Calls the method in every thread that runs the provider, in each one after
+  // the calls before it. The last args that no thread has refused are kept for
+  // threads that start later, so pass the whole state. Rejects with
+  // EPROVIDER when it is refused, with ETIMEOUT when a thread does not answer
+  callProviders: (target: ProviderTarget) => Promise<void>;
   register(
     unit: string,
     methods: Record<string, ServiceMethod>,

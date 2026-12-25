@@ -15,6 +15,7 @@ const { MetacomPeer } = require('metacom');
 
 const { Planner } = require('./lib/planner.js');
 const { WorkerPool, runOnPool } = require('./lib/pool.js');
+const { ProviderCalls } = require('./lib/providers.js');
 const configLib = require('./lib/config.js');
 const { collectConfigErrors, planThreads } = configLib;
 const { loadProviders, copyWarnings } = configLib;
@@ -103,6 +104,7 @@ const removeThread = (app, id) => {
   app.threads.delete(id);
   if (app.threads.size > 0) return;
   impress.applications.delete(app.path);
+  app.providers.clear();
   if (!hasThreads()) impress.close();
 };
 
@@ -217,6 +219,10 @@ const threadUnits = (app, worker, kind) => ({
   pool: {
     invoke: (request) => runOnPool(app, request),
   },
+  provider: {
+    join: (joined) => app.providers.join(worker, joined),
+    call: (request) => app.providers.call(request),
+  },
 });
 
 const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
@@ -256,6 +262,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   link.once('close', () => {
     app.links.delete(worker);
     app.pool.remove(worker);
+    app.providers.remove(worker);
   });
   await link.open();
   app.links.set(worker, link);
@@ -330,6 +337,8 @@ const loadApplication = async (dir, master, discovered) => {
   const pool = new WorkerPool({ size: workers.pool, timeout: workers.wait });
   const links = new Map();
   const known = discovered.providers;
+  const names = known.map((provider) => provider.name);
+  const providers = new ProviderCalls(names, links);
   const app = {
     path: dir,
     config,
@@ -339,6 +348,7 @@ const loadApplication = async (dir, master, discovered) => {
     certLogger: 0,
     pool,
     links,
+    providers,
     ready: 0,
     started: false,
   };
