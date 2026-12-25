@@ -634,6 +634,63 @@ test(H2_RESET, { timeout: 5000 }, async () => {
   });
 });
 
+// Reads a reply with a pause after every part, resolves with its length
+const readSlowly = (port, url, part, pauseMs) =>
+  new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1');
+    let received = 0;
+    let next = part;
+    socket.on('error', () => {});
+    socket.on('close', () => resolve(received));
+    socket.on('data', (chunk) => {
+      received += chunk.length;
+      if (received < next) return;
+      next += part;
+      socket.pause();
+      setTimeout(() => socket.resume(), pauseMs);
+    });
+    socket.write(`GET ${url} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n`);
+  });
+
+const STALLED = 'lib/static - a download that nobody takes is ended';
+test(STALLED, { timeout: 20000 }, async () => {
+  const size = 64 * 1024 * 1024;
+  const files = { 'static/large.txt': DIGITS.repeat(65536) };
+  await withFiles(files, async (get, place, errors, port, server) => {
+    place.sendTimeout = 400;
+    // More than the buffers of a connection hold
+    await fsp.truncate(path.join(place.path, 'large.txt'), size);
+    const sockets = [];
+    server.on('connection', (socket) => sockets.push(socket));
+    streams.length = 0;
+    const socket = net.connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    socket.pause();
+    socket.write('GET /large.txt HTTP/1.1\r\nHost: a\r\n\r\n'.repeat(3));
+    try {
+      const areClosed = (count) => () =>
+        streams.length === count && streams.every((file) => file.closed);
+      assert.ok(await until(areClosed(3), 5000, 20));
+      assert.strictEqual(sockets[0].destroyed, true);
+      // A reader that is slow, but goes on, gets the whole file
+      const received = await readSlowly(port, '/large.txt', size / 8, 100);
+      assert.ok(received > size, `${received}`);
+      await withH2(place, async (open, accepted) => {
+        streams.length = 0;
+        const stalled = open('/large.txt');
+        stalled.on('error', () => {});
+        await once(stalled, 'response');
+        assert.ok(await until(areClosed(1), 5000, 20));
+        assert.strictEqual(accepted[0].destroyed, true);
+      });
+      assert.deepStrictEqual(errors, []);
+    } finally {
+      socket.destroy();
+      for (const readable of streams) readable.destroy();
+    }
+  });
+});
+
 const PIPELINE = 'lib/static - few replies wait on a connection of HTTP/1';
 test(PIPELINE, { timeout: 5000 }, async () => {
   const files = { 'static/file.txt': DIGITS, 'static/small.txt': 'small' };

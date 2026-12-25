@@ -246,6 +246,14 @@ default and at least 2. One more closes the connection. Browsers and proxies
 send the next request after the reply, only a client that sends several ahead
 can meet it.
 
+`timeouts.send` of the group, or of `network.js` for all groups, ends an
+HTTP/1 connection or an HTTP/2 stream that takes nothing of its replies with
+static files for so many milliseconds, at the latest after the double. It is
+30000 by default, and 0 switches it off. A slow reader that goes on is not
+ended. A browser asks for the rest of a download that was paused for longer
+with a range. A method called ahead on the same HTTP/1 connection as a file
+has to answer within this time too.
+
 `cors.origin` names the origin whose pages may read HTTP replies. When it is
 set and not `'*'`, only pages of that origin may open a WebSocket too. Pages
 that Impress serves itself are then refused with 403, unless `cors.origin` is
@@ -360,7 +368,7 @@ See [protection of connections](#protection-of-connections).
 ### Limits and shutdown
 
 Optional `application/config/services.js` sets limits for registered
-services. Its `client` limits API files too, is 64 without a setting or
+services. Its `client` limits API files too, is 256 without a setting or
 without the file, and `0` switches it off. Durations are in milliseconds.
 
 ```js
@@ -368,7 +376,7 @@ without the file, and `0` switches it off. Durations are in milliseconds.
   timeout: 5000,
   grace: 2500,
   queue: { concurrency: 100, size: 1000, timeout: 3000 },
-  client: 64,
+  client: 256,
   units: {
     globalstorage: {
       client: 32,

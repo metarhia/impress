@@ -24,7 +24,7 @@
 - Describe up to 64 units in one call of `system/introspect` or
   `application.introspect`, each unit and version once. A longer list is
   answered 400.
-- Breaking: `client` of `services.js` is 64 by default, also without the file.
+- Breaking: `client` of `services.js` is 256 by default, also without the file.
   A visitor with more calls in flight gets 429. `client: 0` switches the
   limit off.
 - Static files: answer `HEAD` with the headers of the whole file and without
@@ -33,6 +33,11 @@
   each request. End the connection when such a file is cut during its
   download, and close the file when its connection or its HTTP/2 stream has
   ended in any way.
+- Static files: end an HTTP/1 connection or an HTTP/2 stream that takes
+  nothing of its replies for `timeouts.send` of the server group or of
+  `network.js`, 30000 ms by default, and at the latest after the double. Zero
+  switches it off. A reply that nobody read waited without a limit and kept
+  its file open.
 - Close an HTTP/1 connection that has more than `maxPipelined` requests for
   static files without a whole reply, 16 by default and at least 2, a field of
   a server group.

@@ -640,6 +640,28 @@ test('config/server.js - threads carry limits of requests', async () => {
   }
 });
 
+test('config/server.js - a group inherits the send timeout', async () => {
+  const config = await loadConfig();
+  const timeouts = { bind: 1, request: 2 };
+  const plan = (send, own) => {
+    const network = { ...config.network, timeouts: { ...timeouts, send } };
+    const api = { ports: [8001], protocols: HTTP, ...own };
+    const server = { api };
+    const errors = collectConfigErrors({ ...config, network, server });
+    const [thread] = planThreads(server, network);
+    return [errors.length, thread.timeouts.send];
+  };
+  const faster = { timeouts: { ...timeouts, send: 100 } };
+  assert.deepStrictEqual(plan(undefined, {}), [0, undefined]);
+  assert.deepStrictEqual(plan(500, {}), [0, 500]);
+  assert.deepStrictEqual(plan(500, { timeouts }), [0, 500]);
+  assert.deepStrictEqual(plan(500, faster), [0, 100]);
+  assert.deepStrictEqual(plan(0, {}), [0, 0]);
+  for (const wrong of [-1, 1.5, '500', null, 2 ** 31]) {
+    assert.strictEqual(plan(wrong, faster)[0], 1, `${wrong}`);
+  }
+});
+
 test('config/server.js - origins holds what a browser sends', async () => {
   const config = await loadConfig();
   const withOrigins = (origins) => apiErrors(config, { origins });

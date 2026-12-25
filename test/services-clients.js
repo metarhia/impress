@@ -136,16 +136,18 @@ test('clients - calls without a client are not limited', async () => {
 // More calls of one client than the default limit admits
 const flood = async (services) => {
   prepare(services);
-  const wide = { concurrency: 100, size: 100, timeout: 1000 };
+  const wide = { concurrency: 300, size: 300, timeout: 1000 };
   application.semaphore = createQueue(wide);
   const gate = createGate();
   const run = gate.handler;
   application.register('svc', { run, quick: async () => 'quick' });
   const client = createClient();
   const calls = [];
-  for (let i = 0; i < 70; i++) calls.push(callMethod('svc', 'run', { client }));
+  for (let i = 0; i < 262; i++) {
+    calls.push(callMethod('svc', 'run', { client }));
+  }
   const settled = Promise.allSettled(calls);
-  await waitFor(() => gate.started >= 64);
+  await waitFor(() => gate.started >= 256);
   const count = countOf('', client);
   const other = { client: createClient() };
   assert.strictEqual(await callMethod('svc', 'quick', other), 'quick');
@@ -156,8 +158,8 @@ const flood = async (services) => {
   return { count, codes: refused.map((item) => item.reason.code) };
 };
 
-test('clients - 64 calls of one client run without a setting', async () => {
-  const limited = { count: 64, codes: new Array(6).fill(429) };
+test('clients - 256 calls of one client run without a setting', async () => {
+  const limited = { count: 256, codes: new Array(6).fill(429) };
   assert.deepStrictEqual(await flood(undefined), limited);
   assert.deepStrictEqual(await flood({ timeout: 1000 }), limited);
 });

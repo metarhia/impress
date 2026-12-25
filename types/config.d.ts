@@ -84,6 +84,10 @@ export interface NetworkConfig {
     // Default execution limit of API and service methods, after it the client
     // gets the code 408, over HTTP with the status 504
     request: number;
+    // Ends an HTTP/1 connection or an HTTP/2 stream that takes nothing of its
+    // replies with static files for so long, at the latest after the double.
+    // 30000 by default, zero switches it off
+    send?: number;
   };
   queue: {
     concurrency: number;
@@ -96,7 +100,7 @@ export interface NetworkConfig {
 export interface ServiceLimits {
   timeout?: number;
   // Calls in flight per key named by application.setLimitKey, IPv4 address
-  // or IPv6 /64. The section's value also covers API files, it is 64 by
+  // or IPv6 /64. The section's value also covers API files, it is 256 by
   // default and 0 switches it off
   client?: number;
   queue?: NetworkConfig['queue'];

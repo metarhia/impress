@@ -14,7 +14,7 @@ const queue = {
   nullable: false,
 };
 const timeouts = {
-  schema: { bind: duration, request: duration },
+  schema: { bind: duration, request: duration, 'send?': duration },
   nullable: false,
 };
 

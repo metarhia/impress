@@ -7,6 +7,7 @@ const { once } = require('node:events');
 const http = require('node:http');
 const net = require('node:net');
 
+const { delay } = require('metautil');
 const app = require('./helpers/app.js');
 const { toSection, publicMethod } = require('./helpers/section.js');
 const harness = require('./helpers/services-harness.js');
@@ -438,6 +439,33 @@ test('calls app - a server group limits waiting files', async () => {
   };
   const files = { 'static/file.txt': 'text' };
   await withApp(check, files, limited({ maxPipelined: 2 }));
+});
+
+test('calls app - a server group ends a download nobody takes', async () => {
+  // More than the buffers of a connection hold, read from the disk
+  const size = 32 * 1024 * 1024;
+  const download = async (port, pauseMs) => {
+    const socket = net.connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    socket.write('GET /large.txt HTTP/1.1\r\nHost: a\r\n');
+    socket.write('Connection: close\r\n\r\n');
+    await delay(pauseMs);
+    let received = 0;
+    socket.on('data', (chunk) => {
+      received += chunk.length;
+    });
+    if (!socket.closed) await once(socket, 'close');
+    return received;
+  };
+  const check = async (port) => {
+    const whole = await download(port, 0);
+    assert.ok(whole > size, `${whole}`);
+    const received = await download(port, 1500);
+    assert.ok(received < size, `${received}`);
+  };
+  const files = { 'static/large.txt': 'x'.repeat(size) };
+  const timeouts = { bind: 2000, request: 5000, send: 300 };
+  await withApp(check, files, limited({ timeouts }));
 });
 
 test('calls app - a server group limits a text', async () => {
