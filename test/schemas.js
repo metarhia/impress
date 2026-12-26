@@ -2,41 +2,46 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
+const path = require('node:path');
 
-const { loadSchema } = require('metaschema');
-const { createContext } = require('metavm');
-const { Config } = require('metaconfiguration');
+const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
+const { createHost, quiet } = require('./helpers/host.js');
+const { Schemas } = require('../lib/schemas.js');
 
-test('schemas/config - should validate config schemas correctly', async () => {
-  const context = createContext({ process });
-  const config = await new Config('./test/config', { context });
+test('lib/schemas - only files of the directory itself count', async () => {
+  const dir = await makeDir();
+  const root = path.join(dir, 'schemas');
+  const nested = path.join(root, 'nested');
+  const added = path.join(nested, 'Added.js');
+  try {
+    const host = createHost({ path: dir, console: quiet });
+    const schemas = new Schemas('schemas', host);
+    const names = () => [...schemas.model.entities.keys()];
+    await writeFiles(root, {
+      'Root.js': `({ name: 'string' });\n`,
+      'nested/Added.js': `({ count: 'number' });\n`,
+      'nested/Root.js': `({ count: 'number' });\n`,
+    });
+    await schemas.load();
+    const { model } = schemas;
+    assert.deepStrictEqual(names(), ['Root']);
 
-  const log = await loadSchema('./schemas/config/log.js');
-  assert.strictEqual(log.check(config.log).valid, true);
+    // As the watcher reports a new directory, a change and a removal
+    await schemas.load(nested);
+    await schemas.change(added);
+    await schemas.change(path.join(nested, 'Root.js'));
+    schemas.delete(path.join(nested, 'Root.js'));
+    schemas.delete(nested);
+    assert.strictEqual(schemas.model, model);
+    assert.deepStrictEqual(names(), ['Root']);
+    assert.strictEqual(schemas.get('Root').check({ name: 'a' }).valid, true);
 
-  const scale = await loadSchema('./schemas/config/scale.js');
-  assert.strictEqual(scale.check(config.scale).valid, true);
-
-  const server = await loadSchema('./schemas/config/server.js');
-  assert.strictEqual(server.check(config.server).valid, true);
-
-  const network = await loadSchema('./schemas/config/network.js');
-  assert.strictEqual(network.check(config.network).valid, true);
-
-  const lifecycle = await loadSchema('./schemas/config/lifecycle.js');
-  assert.strictEqual(lifecycle.check(config.lifecycle).valid, true);
-
-  const scheduler = await loadSchema('./schemas/config/scheduler.js');
-  assert.strictEqual(scheduler.check(config.scheduler).valid, true);
-
-  const workers = await loadSchema('./schemas/config/workers.js');
-  assert.strictEqual(workers.check(config.workers).valid, true);
-
-  const sessions = await loadSchema('./schemas/config/sessions.js');
-  assert.strictEqual(sessions.check(config.sessions).valid, true);
-});
-
-test('schemas/contracts - should load procedure contract', async () => {
-  const proc = await loadSchema('./schemas/contracts/procedure.js');
-  assert.strictEqual(Object.keys(proc.fields).length, 16);
+    await writeFiles(root, { 'Next.js': `({ count: 'number' });\n` });
+    await schemas.change(path.join(root, 'Next.js'));
+    assert.deepStrictEqual(names(), ['Root', 'Next']);
+    schemas.delete(path.join(root, 'Next.js'));
+    assert.deepStrictEqual(names(), ['Root']);
+  } finally {
+    await removeDir(dir);
+  }
 });

@@ -2,6 +2,288 @@
 
 ## [Unreleased]
 
+- Breaking: use Metautil 6. Application code gets it as `metarhia.metautil`:
+  `delay`, `timeout` and `timeoutify` take whole milliseconds only,
+  `Semaphore` and `Pool` have changed methods, and an `Error` or `DomainError`
+  has a `name` field of its own. It is the name of its class, stands in the log
+  instead of `Error` and appears when the error is written as JSON. See the
+  changelog of Metautil for the rest.
+- Static files: answer a request for several ranges, for a unit other than
+  `bytes` or with a malformed range with the whole file and 200. It got the
+  first range before.
+- Discovery names the arguments of a method without their default values. A
+  method whose arguments can not be read, such as with a nested pattern, a
+  rest element, a comment or an object with fields as a default, has none.
+- Read these names and open the thread links with the Metautil and Metacom
+  of Impress, also when the application has copies of its own. An older
+  Metautil there brought the default values back, and an older Metacom ended
+  the start with `MetacomPeer is not a constructor` and not with the reason.
+- Log one warning at the start for a Metautil or Metacom that the application
+  has beside that of Impress, with both versions, their places and the entry of
+  `overrides` that leaves one copy.
+- Describe up to 64 units in one call of `system/introspect` or
+  `application.introspect`, each unit and version once. A longer list is
+  answered 400.
+- Breaking: `client` of `services.js` is 256 by default, also without the file.
+  A visitor with more calls in flight gets 429. `client: 0` switches the
+  limit off.
+- Static files: answer `HEAD` with the headers of the whole file and without
+  reading it, and methods other than `GET` and `HEAD` with 405. Take the
+  length and the place of a file over `cache.maxFileSize` from the disk for
+  each request. End the connection when such a file is cut during its
+  download, and close the file when its connection or its HTTP/2 stream has
+  ended in any way.
+- Static files: end an HTTP/1 connection or an HTTP/2 stream that takes
+  nothing of its replies for `timeouts.send` of the server group or of
+  `network.js`, 30000 ms by default, and at the latest after the double. Zero
+  switches it off. A reply that nobody read waited without a limit and kept
+  its file open.
+- Close an HTTP/1 connection that has more than `maxPipelined` requests for
+  static files without a whole reply, 16 by default and at least 2, a field of
+  a server group.
+- Breaking: refuse to start when `cors.origin` of a server group is neither
+  `'*'` nor one origin as a browser sends it, in lower case and without a path
+  or a default port. An empty text admitted every page before.
+- Refuse an origin with a character outside of visible ASCII in `origins`
+  and `cors.origin`, and a `cors.origin` with an own scheme that is not in
+  lower case. No API call over HTTP got a reply when `cors.origin` had such a
+  character.
+- Breaking: serve files of `static` with an unknown extension as
+  `application/octet-stream` and not as `text/html`, and send
+  `X-Content-Type-Options: nosniff` with every static reply. Add the types of
+  `jpeg`, `ogg` and `webmanifest`.
+- Breaking: answer 404 for files and directories of `static` with a name that
+  begins with a dot, except `.well-known` and pages like `.404.html` and
+  `.virtual.html`.
+- Static files: answer a missing file with the `.404.html` of the nearest
+  directory above it, as a hidden file is answered. It got the page of the
+  root of `static`.
+- Breaking: a thrown error keeps its message and numeric code for the client
+  only if it is an `Error` or `DomainError` of Metautil, as in application
+  code. Other exceptions with a numeric code, such as a `DOMException` or an
+  error of a driver, are answered 500 like those without one. So are those
+  with the code `ETIMEOUT` or `EPROTECTION` that Metacom has not made, such as
+  a timeout of `node:dns`. A job of `application.invoke` that runs out of time
+  is answered as a timeout, like a method.
+- Breaking: answer a call over HTTP that runs out of time with the status 504.
+  The status 408 let a browser send the request again by itself. The code in
+  the body stays 408, and so does that over WebSocket.
+- A call without arguments, or with `null` for them, gets an empty object, also
+  in a registered service and in the guard.
+- Tell an error that a method or the guard returns from data by its type. An
+  object with the fields of an error is a result and is checked by `returns`.
+  The class of an error can have any name.
+- `scheduler.remove` ignores an id that is neither that of a stored task nor
+  of the form that `scheduler.add` returns. A task file whose id holds a path
+  is logged and left in place.
+- Breaking: a job of `application.invoke` or the scheduler names a function in
+  `lib`, `domain`, `db`, `bus` or `api` that is an own property of its module,
+  and its `args` are an object. Other names, such as `node.os.hostname`, are
+  not found.
+- Breaking: `sessions.js` needs a `length` of at least 36, at least 16
+  different `characters` and a `secret` that is not empty. The built-in
+  provider throws when the settings give no token.
+- Balance and redirect groups answer 400 to a `Host` that is not a name or an
+  address, and 421 to one that `domains` does not list, for every request of a
+  connection.
+- Name the first ten mismatches in the answer to wrong arguments and the
+  number of the others.
+- Give clients at most half of the time that is left in `lifecycle.stop` to
+  take their replies, so the `stop` hooks run in the rest.
+- Log an uncaught error of a class with any name and a thrown value that is no
+  error. They were logged as `Unknown`.
+- Escape control characters in the log and cut texts at 1000 characters: the
+  messages of failed jobs, tasks and uncaught errors, the URL of requests for
+  static files and the names of fields that did not match. The method of such a
+  request is cut at 200 characters.
+- Log all errors in this form, with their stack and causes, except those of
+  loading the code of the application, which show lines of its source: also of
+  `start` and `stop` hooks, steps of the shutdown, certificates and files of
+  tasks. The cause of a failed hook was missing, and a failed `start` hook was
+  logged twice.
+- Name the applications that have not started when `lifecycle.start` is over.
+  The log had `Initialization timeout: Error: Unknown`.
+- Check the session of a call again after it has waited in a queue or for
+  the guard. A call whose session was deleted, has expired or was replaced
+  on its connection gets 403, and a newer session of the connection stays.
+  Public methods run without a session then.
+- Keep sessions and accounts of the built-in provider apart for each
+  provider instance. An application's own provider can end the sessions of
+  open connections with one optional method, `useSession(session)`, which
+  counts a use and returns whether the session is still valid. It replaces
+  `isSessionExpired` and `touchSession`, which no release had.
+- Free the queues and client counts of a service once no call uses them.
+  Units registered and removed again left their queues in memory.
+- Breaking: refuse to start when a file of `schemas`, `lib`, `db`, `bus` or
+  `domain` fails to load or its `start` hook is not an async function. The
+  application started without them before, and so without a guard that such
+  a file would have set. All broken files are reported at once. A broken
+  file in `api` still leaves the rest of the application working.
+- Replace all methods of a changed API file in one step. Methods that the
+  new version does not have are gone, methods of other files stay, and a
+  broken version leaves the last valid one. Overlapping reads of a file and
+  reads that end after its deletion no longer bring old code back.
+- Do not fall back to an older version of an API unit while a file of the
+  newer one is broken. Report unknown plugins, empty API files and wrong
+  values of `timeout` and `queue` in API files as errors.
+- Start an exclusive job only when the shared jobs of its worker have ended,
+  and no other job beside it. A shared job that outlives its timeout also
+  holds its worker.
+- Breaking: serve a link in `static` only if it leads to a file inside of
+  `static`. `resources` can still have links to other places.
+- Refuse `sessions.expire` unless it is zero or a positive integer, and
+  `workers.wait` and `workers.timeout` that overflow a timer together.
+- Close the listener, the hooks, providers and the logger also when one of
+  them fails during shutdown.
+- Reserve task ids from filenames. Log damaged files by name and load
+  the others. `scheduler.add` never overwrites a file and returns an
+  empty string if the write fails.
+- Keep a one-time task due across restarts while it waits for a queue
+  slot or a worker. Retry after one second if the queue or pool refuses
+  it. Shutdown and `remove(id)` prevent waiting tasks from starting.
+  If no worker is available, interval tasks skip that run and
+  `application.invoke` rejects with `ENOTHREAD`.
+- Apply the startup timeout to all applications. Once an application is
+  ready, its workers restart on failure while others are still starting.
+- Stop the threads that run when the start of an application fails, as after
+  a signal, before the server ends with code 1. Their `stop` hooks did not
+  run, and they served until the end of `lifecycle.stop`. A signal during the
+  start no longer ends the process before all threads have stopped.
+- Log only the reason when the configuration of an application can not be
+  read. A `TypeError` of the start followed it in the log.
+- Write the last lines of the main thread and of the threads before the
+  exit also when the reader of stdout or stderr is slow, as long as the
+  `lifecycle.stop` of the shutdown allows. Lines past the buffer of a pipe
+  were lost before.
+- Application tests: report every failed test and subtest with the names
+  of its parents, the message, the stack and the cause, also a thrown value
+  that is not an error. A test that replaces methods of `console` hides no
+  report, summary or time-out. A result counts once the reporter has it,
+  so a failure reported late no longer ends the run with code 0.
+- Answer an exception thrown by a method, its `validate` or a registered
+  service with 500 and the status text unless it has a numeric code. The
+  message and stack stay in the server log. Returned errors, timeouts and
+  `EPROTECTION` keep their text. Arguments that do not match `parameters`
+  are answered 400, and a result that does not match `returns` gets 500.
+  To show a thrown message to the client, give the error a numeric code or
+  return it.
+- Add optional `trustedProxies` to server groups and pass it to Metacom, so
+  that `context.client.source` is the visitor's address behind an HTTP
+  proxy. A wrong entry stops the start with the path of the setting.
+- Add optional `maxBodySize`, `maxMessageSize`, `maxTextSize`,
+  `maxInitialTextSize` and `messageTimeout` to server groups and pass them
+  to Metacom.
+- Add optional `maxCalls`, `maxMalformedPackets` and `origins` to server
+  groups. Without `origins` a single `cors.origin` also decides which pages
+  may open a WebSocket. With it pages of other origins can not call methods
+  over HTTP either.
+- Add optional `maxInitialBodySize`, `maxInitialBinarySize`,
+  `maxInitialUnclaimedBytes`, `maxConcurrentStreams` and `maxConnections` to
+  server groups and pass them to Metacom. An HTTP body has at most 256 KiB
+  unless the request belongs to a session in memory or the group raises
+  `maxInitialBodySize`.
+- Breaking: `client` limits of `services.js` count calls per visitor across
+  HTTP requests and WebSocket connections. `application.setLimitKey(fn)`
+  can name the visitor, for example by account. The default is the IPv4
+  address or IPv6 `/64` of `context.client.source`. IPv4-mapped addresses
+  count as IPv4. If the key function throws, the call gets 503.
+  The section's `client` also covers API files and discovery.
+- Add `application.setGuard((context, { unit, method }, args) => error)`,
+  one check of the application for every call of a client, after
+  admission and before the arguments are checked. A returned error is the
+  answer, nothing lets the call run.
+- Breaking: remove the settings that nothing read: `sid`, `regenerate`,
+  `persistent` and `limits` of `sessions.js`, `size` and `avoid` of
+  `cache.js` and the section `scale.js`, which is now ignored. A config
+  that still sets the fields fails validation.
+- Restart a thread that exits with an error also when its restart failed,
+  after a pause of one second if it ran for less. A thread that fails to
+  start exits with code 1. Shutdown no longer restarts threads.
+- Breaking: start a thread again that ends with code 0 outside of a shutdown,
+  like a failed one, and log each end of a thread with its code. Its ports
+  refused connections until the server was restarted, and the server ended with
+  `Initialization timeout` when another application was still starting. So
+  `process.exit()` in application code no longer stops the server.
+- Run jobs of `application.invoke` and the scheduler under the rules of
+  calls: `handler(args, context)` gets `context.signal`, shutdown refuses
+  new jobs and gives running ones the `grace`, and synchronous functions
+  work. Run synchronous and asynchronous `stop` hooks. Log failures and
+  continue shutdown through the remaining hooks, storage and the logger.
+- Sign out every open connection of a session deleted from the built-in
+  provider.
+- Bus: send a body only for methods with `body`, so GET methods work.
+  Encode each path argument as one segment and refuse empty values, `.` and
+  `..`. A value with `/`, such as `Europe/Kyiv`, stays one segment. Send
+  query parameters with `0` and `false`.
+- Scheduler: run tasks for a weekday or a later date. A task without an
+  interval runs once and is removed, the current minute is due. Log a task
+  that is removed at start because its moment has passed.
+- Breaking: read schemas from the directory `schemas` itself only. A file in a
+  directory below it was ignored at the start, but came into the model after a
+  change and stayed there when the directory was removed.
+- Remove `metarhia.config` from the types. Application code never had it.
+- Remove the dependency `js-yaml`, which Impress did not use. An application
+  that uses it lists it in its own `package.json`.
+- Load the other files of a directory when one file of `api`, `lib`, `db`,
+  `bus` or `domain` fails to load. Run the `stop` hook of a removed module.
+- Ignore files named `.eslint*` and all files of directories with such a name
+  also when they change while the server runs. `api` ran such a file as a unit
+  and logged it as broken, `resources` loaded it.
+- Use the highest API version with methods for unversioned calls,
+  discovery and internal names as watched files disappear and return.
+  Remove empty versions, signatures and units.
+- Keep a working certificate while its files can not be used, such as a key
+  renewed before its certificate. Remove it when `key.pem` or `cert.pem` is
+  gone. Process changes in order within each folder so a late read cannot
+  bring back a removed certificate. Certificates and `resources` ignore
+  `cache.maxFileSize`.
+- Static files: answer byte ranges of cached files, send `Content-Length`
+  and `Accept-Ranges` for files read from the disk, decode request paths
+  and answer 400 for a broken encoding. Remove the unused compression.
+- Open balance and redirect groups with the `Listener` of Metacom, so `tls`
+  and `domains` apply to them.
+- Redirect to the first port of the first group with `tls`, or to 443
+  without one, instead of the port of the plain group. Keep IPv6 hosts such
+  as `[::1]` in redirects.
+- Keep an exclusive pool worker until a job that outlived its timeout has
+  ended or the worker was replaced.
+- Scheduler: start stored tasks when all applications have started, so a
+  task due in the minute of the start runs, and stop the timers when
+  shutdown begins.
+- Emit `ready` on `application` of the application code when all threads
+  have started, as the declarations promised. A thread started again after
+  a failure gets it once it has started.
+- Add `application.register(unit, methods, { access, protect })` and return a
+  cleanup function. Registered services and file methods share discovery,
+  execution, cancellation and shutdown. Explicit system methods take priority
+  over built-in discovery.
+- Validate server groups, queues, services, cache settings and protection
+  using MetaSchema. Check provider availability, owner uniqueness and
+  cross-section limits before startup.
+- Count only the groups that start a protocol provider in `thread.index`
+  and `thread.count` of its context. A redirect group that lists the protocol
+  was counted, like a member that never starts.
+- Breaking: refuse to start when a balance or redirect group lists a
+  protocol other than `http/1.1` and `h2`. Nothing served it there.
+- Add `application.callProviders({ name, method, args })`, which calls a method
+  of a protocol provider in all threads that run it. The last `args` of each
+  method are kept, and a thread that starts gets them before it opens its ports.
+- Load only the packages of Metarhia in threads that redirect or run a
+  protocol provider. Name a package that can not be loaded once.
+- Add `application.worker.server` and `application.worker.owner`. A single
+  application thread can own storage.
+- Add optional `config/services.js`. Check per-client limits before admission,
+  then acquire method, unit and application slots in that order. Return 429
+  on client overflow. Cancel queued calls immediately. A timeout aborts
+  `context.signal` and the handler keeps its slots until it settles.
+- Reject new and queued calls on shutdown. Give active handlers a grace
+  period, abort remaining work and wait for cleanup before stopping storage.
+- Fix scheduler capacity after a rejected task and clear the previous
+  result and error before retrying.
+- Add `config/protection.js` and `application.setProtection`. Check server key
+  pairs before listening. Refuse unsealed network calls to selected methods.
+  Handlers can use Metacom's `context.sealed`, `context.protection` and
+  `context.exportBinding()`. Use Metacom `xxii-unified` pending release.
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`
@@ -10,6 +292,27 @@
   path; those signals terminate the process without running handlers
 - Index IP addresses from a certificate, and apply certificate folders in
   sorted order so one name keeps a stable certificate
+- Close the file when a client aborts a download. Load each certificate
+  folder once. Pool workers no longer load `static` and `cert`
+- Security: `GET /../static-private/file` no longer reaches directories whose
+  name starts with `static`. On Windows the check covers backslashes too
+- Serve static files whose path only starts with `/api`, e.g. `/apidocs.html`.
+  Support suffix and single byte ranges, limit a range to the file size and
+  keep the content type in partial replies. Answer `.404.html`,
+  `.virtual.html` and `index.html` files larger than `cache.maxFileSize`
+- Replace a crashed pool worker in the pool. Return the worker after a shared
+  call that had to wait for it. `workers.timeout: 0` sets no time limit
+- Run scheduled tasks with intervals over 24 days on time, e.g. `30d`.
+  They ran without a pause
+- Run application tests when the first group is a redirect with
+  `application: true`. The run passed without any tests
+- Give application code the loaded `schemas` instead of `null`. Keep the model
+  when a directory is added to `schemas`
+- Stop serving certificate names after their removal or renewal, and cached
+  files of a directory moved out of `static`
+- Expire sessions of the built-in provider after `sessions.expire` ms without
+  use, on open connections too. Apply `timeouts.request` of a server group to
+  its API and service methods, which used only the value from `network.js`
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
 

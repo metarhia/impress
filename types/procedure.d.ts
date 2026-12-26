@@ -1,46 +1,23 @@
-import { Schema } from 'metaschema';
-import { Semaphore } from 'metautil';
+import type { Schema } from 'metaschema';
+import type { Context } from 'metacom';
 
-import { Application } from './core';
+export type Access = 'public' | 'session';
 
-export type GroupAccess = { group: string };
-export type UserAccess = { login: string };
-export type Access = 'public' | 'session' | 'logged' | GroupAccess | UserAccess;
-export type QueueParameters = {
-  concurrency: number;
-  size: number;
-  timeout: number;
-};
-export type Serializer = 'json' | 'v8';
-export type Protocols = 'http' | 'https' | 'ws' | 'wss';
-export type AsyncFunction = (...args: Array<any>) => Promise<any>;
-export type Example = {
-  parameters: object;
-  returns: object;
-};
+// A method as clients call it: the unit without its version
+export interface CallTarget {
+  unit: string;
+  method: string;
+}
 
 export interface Procedure {
-  exports: object;
-  script: Function;
   methodName: string;
-  application: Application;
-  method?: AsyncFunction;
-  parameters?: Schema;
-  returns?: Schema;
-  errors?: Record<string, string>;
-  semaphore?: Semaphore;
-  caption?: string;
-  description?: string;
-  access?: Access;
-  validate?: Function;
-  timeout?: number;
-  queue?: QueueParameters;
-  serializer?: Serializer;
-  protocols?: Array<Protocols>;
-  deprecated?: boolean;
-  assert?: Function;
-  examples?: Array<Example>;
-  invoke(context: object, args?: object): Promise<unknown>;
-  enter(): Promise<void>;
-  leave(): void;
+  parameters: Schema | null;
+  returns: Schema | null;
+  access: Access;
+  protect: boolean;
+  timeout: number;
+  target: CallTarget | null;
+  invoke(context: Context, args?: object): Promise<unknown>;
+  enter(context: Context): Promise<void>;
+  leave(context: Context): void;
 }
