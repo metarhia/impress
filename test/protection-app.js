@@ -151,19 +151,18 @@ test('shutdown sends the final sealed WebSocket reply', async () => {
     'config/services.js': toSection({ grace: 0, timeout: 10000 }),
     'lib/keys/start.js': hook,
   };
+  const options = sealed(server, client, protect);
+  options.protection.session = 'required';
   await withApp(async (port, app) => {
-    await withClient(
-      open(port, sealed(server, client, protect)),
-      async (metacom) => {
-        await metacom.load('svc');
-        const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
-        await untilState(port, (state) => state.started.includes(20000));
-        assert.strictEqual(metacom.protection.endpoint.state, 'established');
-        requestStop(app.child);
-        assert.deepStrictEqual(await reply, { aborted: 503 });
-        assert.strictEqual(await app.state.exited, 0, app.state.output);
-      },
-    );
+    await withClient(open(port, options), async (metacom) => {
+      assert.strictEqual(metacom.protection.endpoint.state, 'established');
+      await metacom.load('svc');
+      const reply = metacom.api.svc.long({ ms: 20000 }, { timeout: 5000 });
+      await untilState(port, (state) => state.started.includes(20000));
+      requestStop(app.child);
+      assert.deepStrictEqual(await reply, { aborted: 503 });
+      assert.strictEqual(await app.state.exited, 0, app.state.output);
+    });
   }, files);
 });
 
