@@ -8,3 +8,4 @@ node_modules
 .npmrc
 .reslop
 .claude
+.plan
