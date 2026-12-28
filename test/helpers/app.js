@@ -1,6 +1,7 @@
 'use strict';
 
 const { spawn } = require('node:child_process');
+const { randomInt } = require('node:crypto');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
 const https = require('node:https');
@@ -28,6 +29,8 @@ const LOG = {
   toFile: [],
 };
 
+const PORT_ATTEMPTS = 100;
+
 const WORKERS = { pool: 0, wait: 2000, timeout: 3000 };
 
 const plain = (output) => output.replace(ANSI, '');
@@ -49,12 +52,26 @@ const listen = async (server) => {
   return server.address().port;
 };
 
+// The system gives out ports from 32768 or higher by itself, to listeners and
+// connections of other tests too. A port below stays free until the app takes
+// it. A busy or forbidden one is skipped.
+let lastPort = randomInt(10000, 30000);
+
 const reservePort = async () => {
-  const server = net.createServer();
-  const port = await listen(server);
-  server.close();
-  await once(server, 'close');
-  return port;
+  for (let i = 0; i < PORT_ATTEMPTS; i++) {
+    const port = ++lastPort;
+    const server = net.createServer();
+    server.listen(port, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+    } catch {
+      continue;
+    }
+    server.close();
+    await once(server, 'close');
+    return port;
+  }
+  throw new Error('No free port for a test');
 };
 
 // The section of a server with one group
