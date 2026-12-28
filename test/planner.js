@@ -263,6 +263,32 @@ const isEmpty = async (dir) => (await fsp.readdir(dir)).length === 0;
 
 const once = (every) => ({ app: 'app', name: 'once', every, args: {} });
 
+test('lib/planner - 120m and 2h fire at the same time', async (t) => {
+  const { planner, runs } = await mockPlanner(t, THURSDAY);
+  t.after(() => planner.close());
+  const first = await planner.add({ ...once('120m'), name: 'minutes' });
+  const second = await planner.add({ ...once('2h'), name: 'hours' });
+  assert.ok(first && second);
+  t.mock.timers.tick(2 * HOUR - 1);
+  assert.deepStrictEqual(runs, []);
+  t.mock.timers.tick(1);
+  const due = THURSDAY + 2 * HOUR;
+  assert.deepStrictEqual(runs, [due, due]);
+});
+
+test('lib/planner - a future task starts at the minute boundary', async (t) => {
+  const due = THURSDAY + 12 * HOUR + MINUTE;
+  const { planner, runs } = await mockPlanner(t, due - 29875);
+  t.after(() => planner.close());
+  const id = await planner.add(once('12:01'));
+  assert.ok(id);
+  t.mock.timers.tick(29874);
+  assert.deepStrictEqual(runs, []);
+  t.mock.timers.tick(1);
+  assert.deepStrictEqual(runs, [due]);
+  assert.ok(await settle(() => isEmpty(planner.path)));
+});
+
 test('lib/planner - a broken file keeps its id, others load', async (t) => {
   const dir = await makeDir();
   const id = '2026-12-17-id-1';

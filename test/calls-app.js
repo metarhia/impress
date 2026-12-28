@@ -346,6 +346,28 @@ test('calls app - a trusted proxy names the visitor address', async () => {
   await withApp(untrusted, SOURCE_FILES);
 });
 
+test('calls app - static logs use the same source as RPC', async () => {
+  const visitor = '203.0.113.7';
+  const headers = { 'X-Forwarded-For': `198.51.100.1, ${visitor}` };
+  const toStdout = app.LOG.toStdout.concat('debug');
+  const files = {
+    ...SOURCE_FILES,
+    'config/log.js': toSection({ ...app.LOG, toStdout }),
+    'static/check.txt': 'ok',
+  };
+  const check = (source) => async (port, running) => {
+    const response = await app.request(port, { path: '/check.txt', headers });
+    assert.strictEqual(response.status, 200);
+    const address = await readSource(port, headers['X-Forwarded-For']);
+    assert.strictEqual(address, source);
+    const line = `${source}\tGET\t/check.txt\t200`;
+    assert.ok(await logged(running, line), running.state.output);
+  };
+  const groups = limited({ trustedProxies: ['127.0.0.0/8'] });
+  await withApp(check(visitor), files, groups);
+  await withApp(check('127.0.0.1'), files);
+});
+
 test('calls app - a wrong trusted proxy stops the start', async () => {
   const port = await app.reservePort();
   const server = app.httpGroup(port, { trustedProxies: ['127.0.0.1:80'] });
