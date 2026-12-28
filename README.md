@@ -96,8 +96,9 @@ again after a change. A module in `lib`, `db` or `domain` can have
 `start` and `stop` methods at any depth. A directory can also supply
 `start.js` and `stop.js`. When a module starts, its paired stop method
 stays with that instance across reloads. Impress runs it once on shutdown
-or when the module stays removed for `lifecycle.watch`. In `bus`, files
-named `start.js` and `stop.js` describe remote methods only.
+or when the module stays removed for `lifecycle.watch`. Shutdown waits for
+any stop hooks already running after a removal, within `lifecycle.stop`.
+In `bus`, files named `start.js` and `stop.js` describe remote methods only.
 
 Schemas are the files of the directory `schemas` itself. A directory in it is
 ignored, at the start and when it changes.

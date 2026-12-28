@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
+const { setImmediate } = require('node:timers/promises');
 
 const { createContext } = require('metavm');
 const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
@@ -81,6 +82,28 @@ test('lib/code - a removed module runs its stop hook once', async (t) => {
   } finally {
     await removeDir(dir);
   }
+});
+
+test('lib/code - shutdown waits for a removal in progress', async (t) => {
+  const { host, executed } = createRunner('.');
+  const code = new Code('lib', host);
+  const gate = Promise.withResolvers();
+  const stop = () => gate.promise;
+  const other = () => {};
+  code.set('slow.js', { stop });
+  code.set('other.js', { stop: other });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  code.delete(path.join(code.path, 'slow.js'));
+  t.mock.timers.tick(host.config.lifecycle.watch);
+  assert.deepStrictEqual(executed, [stop]);
+
+  const closing = code.stop();
+  const first = await Promise.race([closing, setImmediate('pending')]);
+  assert.deepStrictEqual(executed, [stop, other]);
+  gate.resolve();
+  await closing;
+  assert.strictEqual(first, 'pending');
+  assert.deepStrictEqual(executed, [stop, other]);
 });
 
 test('lib/code - nested files and folders stop once at shutdown', async () => {

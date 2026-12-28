@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-- Stop nested modules on shutdown and removal. Reloading a started module
+- Stop nested modules on shutdown and removal. Shutdown waits for stop
+  hooks already running after a removal. Reloading a started module
   preserves the original stop method and its receiver.
 - A signal stops the server even while it reads the configuration. It skips
   the wait for absent threads and cancels delayed restarts.
