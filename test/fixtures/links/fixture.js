@@ -14,6 +14,10 @@
     return ms;
   },
 
+  crash: async () => {
+    process.exit(3);
+  },
+
   tick: async ({ file }) => {
     await node.fs.promises.appendFile(file, '.');
   },

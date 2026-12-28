@@ -5,3 +5,7 @@ node_modules
 *.done
 .DS_Store
 */skills/metaskills
+.npmrc
+.reslop
+.claude
+.plan

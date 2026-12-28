@@ -13,11 +13,13 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macos-latest
+        include:
+          - os: macos-latest
+            node: latest
     steps:
       - uses: actions/checkout@v4
       - name: Use Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - uses: actions/cache@v4
@@ -26,5 +28,7 @@ jobs:
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-node-
-      - run: npm ci
+      # Temporary while Metacom, MetaSchema and Metautil come from Git. npm
+      # 11.12 of Node.js 25 refuses direct Git dependencies with --allow-git=root.
+      - run: npm ci --allow-git=all
       - run: npm test
