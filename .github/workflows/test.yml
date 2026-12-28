@@ -13,7 +13,9 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macos-latest
+        include:
+          - os: macos-latest
+            node: latest
     steps:
       - uses: actions/checkout@v4
       - name: Use Node.js ${{ matrix.node }}
