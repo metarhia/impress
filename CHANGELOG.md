@@ -169,13 +169,11 @@
   that is not an error. A test that replaces methods of `console` hides no
   report, summary or time-out. A result counts once the reporter has it,
   so a failure reported late no longer ends the run with code 0.
-- Answer an exception thrown by a method, its `validate` or a registered
-  service with 500 and the status text unless it has a numeric code. The
-  message and stack stay in the server log. Returned errors, timeouts and
-  `EPROTECTION` keep their text. Arguments that do not match `parameters`
-  are answered 400, and a result that does not match `returns` gets 500.
-  To show a thrown message to the client, give the error a numeric code or
-  return it.
+- Log the message and stack of unexpected exceptions from a method, its
+  `validate` or a registered service. The client gets 500 and the status
+  text. A method can return an error to show its message to the client.
+  Arguments that do not match `parameters` get 400. A result that does
+  not match `returns` gets 500.
 - Add optional `trustedProxies` to server groups and pass it to Metacom, so
   that `context.client.source` is the visitor's address behind an HTTP
   proxy. A wrong entry stops the start with the path of the setting.
