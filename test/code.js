@@ -10,7 +10,7 @@ const { makeDir, writeFiles, removeDir } = require('./helpers/files.js');
 const { createHost, quiet } = require('./helpers/host.js');
 const { Code } = require('../lib/code.js');
 
-const application = createHost({ console, starts: [] });
+const application = createHost({ console });
 
 test('lib/code - should load code correctly', async () => {
   const code = new Code('lib', application);
@@ -44,7 +44,7 @@ const createRunner = (dir) => {
     await fn.call(receiver);
   };
   const config = { lifecycle: { watch: 10 } };
-  const fields = { console: quiet, starts: [], config, execute };
+  const fields = { console: quiet, config, execute };
   const host = createHost({ path: dir, sandbox: createContext({}), ...fields });
   return { host, executed };
 };
@@ -106,6 +106,40 @@ test('lib/code - shutdown waits for a removal in progress', async (t) => {
   assert.deepStrictEqual(executed, [stop, other]);
 });
 
+test('lib/code - a second read replaces a pending start and stop', async () => {
+  const { host, executed } = createRunner('.');
+  const code = new Code('lib', host);
+  const calls = [];
+  const moduleOf = () => ({
+    async start() {
+      calls.push(this);
+    },
+    stop() {
+      calls.push(this);
+    },
+  });
+  const file = path.join('a', 'file.js');
+  const boot = path.join('b', 'start.js');
+  const current = moduleOf();
+  code.set(file, moduleOf());
+  code.set(boot, async () => calls.push('old'));
+  code.set(file, current);
+  code.set(boot, async () => calls.push('boot'));
+  code.set('gone.js', moduleOf());
+  code.set('gone.js', {});
+  code.set(path.join('removed', 'file.js'), moduleOf());
+  code.delete(path.join(code.path, 'removed'));
+  for (const hook of code.takeStarts()) await hook();
+  code.set(file, moduleOf());
+  assert.deepStrictEqual(code.takeStarts(), []);
+  await code.stop();
+  assert.deepStrictEqual(executed, [current.stop]);
+  assert.strictEqual(calls.length, 3);
+  assert.strictEqual(calls[0], current);
+  assert.strictEqual(calls[1], 'boot');
+  assert.strictEqual(calls[2], current);
+});
+
 test('lib/code - nested files and folders stop once at shutdown', async () => {
   const dir = await writeLib({
     'a/b/file.js': `({
@@ -118,17 +152,16 @@ test('lib/code - nested files and folders stop once at shutdown', async () => {
   });
   try {
     const { host, executed } = createRunner(dir);
-    host.initialization = true;
     const code = new Code('lib', host);
     await code.load();
     const { b, c } = code.tree.a;
-    assert.strictEqual(host.starts.length, 2);
-    await Promise.all(host.starts.map((start) => start()));
+    const starts = code.takeStarts();
+    assert.strictEqual(starts.length, 2);
+    await Promise.all(starts.map((start) => start()));
     assert.strictEqual(b.file.active, true);
     const original = b.file;
-    host.initialization = false;
     code.set(path.join('a', 'b', 'file.js'), { async start() {}, stop() {} });
-    assert.strictEqual(host.starts.length, 2);
+    assert.deepStrictEqual(code.takeStarts(), []);
     await code.stop();
     await code.stop();
     assert.strictEqual(original.active, false);
@@ -168,12 +201,11 @@ test('lib/code - removing a subtree and reloading a file', async (t) => {
 
 test('lib/code - bus methods never become lifecycle hooks', async () => {
   const { host, executed } = createRunner('.');
-  host.initialization = true;
   const bus = new Code('bus', host);
   bus.set(path.join('api', 'start.js'), async () => {});
   bus.set(path.join('api', 'stop.js'), async () => {});
   await bus.stop();
-  assert.deepStrictEqual(host.starts, []);
+  assert.deepStrictEqual(bus.takeStarts(), []);
   assert.deepStrictEqual(executed, []);
 });
 

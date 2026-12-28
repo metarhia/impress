@@ -81,7 +81,9 @@ application shares. One of them can install the guard or open the storage,
 so a file that fails to load there stops the start with code 1 before any
 start hook runs. So does a `start` hook that is not an async function or
 that fails. Impress still loads the other files first and reports every
-broken one. An application without a guard starts as usual.
+broken one. If the initial scan and the file watcher read the same file
+before the hooks run, only its last installed version starts. An application
+without a guard starts as usual.
 
 A broken file in `api` only makes its own methods unavailable. They answer
 404, and an unversioned call does not fall back to an older version of the

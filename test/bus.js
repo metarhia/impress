@@ -14,7 +14,7 @@ const { prepare } = require('../lib/bus.js');
 
 const root = process.cwd();
 
-const application = createHost({ console, starts: [] });
+const application = createHost({ console });
 
 test('lib/bus - should load bus correctly', async () => {
   const bus = new Code('bus', application);
