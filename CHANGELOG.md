@@ -5,6 +5,8 @@
 - Threads talk to the main thread over metacom links (`MetacomPeer` on a
   MessagePort per thread) instead of private `parentPort` messages:
   lifecycle, scheduler, and `application.invoke`; errors keep their `code`
+- Breaking: use metalog 4, log config option `writeInterval` is renamed to
+  `flushInterval`
 - Use metautil 6 worker pool: a thread joins the pool when it has started and
   leaves it on exit, so a crashed worker is replaced instead of breaking calls
 - Rejected scheduler task no longer releases a permit of a running one

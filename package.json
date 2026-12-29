@@ -68,8 +68,8 @@
   "dependencies": {
     "metacom": "git+https://github.com/metarhia/metacom.git#alternative",
     "metaconfiguration": "^3.0.3",
-    "metalog": "^3.1.18",
-    "metaschema": "^2.2.2",
+    "metalog": "git+https://github.com/metarhia/metalog.git#alternative",
+    "metaschema": "git+https://github.com/metarhia/metaschema.git#alternative",
     "metautil": "git+https://github.com/metarhia/metautil.git#alternative",
     "metavm": "^1.4.5",
     "metawatch": "^1.2.5",
@@ -82,8 +82,5 @@
     "metaskills": "^1.0.4",
     "prettier": "^3.8.4",
     "typescript": "^5.9.3"
-  },
-  "overrides": {
-    "metautil": "$metautil"
   }
 }
