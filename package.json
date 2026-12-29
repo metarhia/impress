@@ -82,5 +82,8 @@
     "metaskills": "^1.0.4",
     "prettier": "^3.8.4",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "metautil": "$metautil"
   }
 }
