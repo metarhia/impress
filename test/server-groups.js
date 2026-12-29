@@ -93,7 +93,7 @@ const writeApp = async (dir, source, options = {}) => {
   }
   const log = {
     keepDays: 1,
-    writeInterval: 3000,
+    flushInterval: 3000,
     writeBuffer: 65536,
     toStdout: ['error', 'warn', 'info'],
     toFile: [],

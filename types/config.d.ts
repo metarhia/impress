@@ -1,6 +1,6 @@
 export interface LogConfig {
   keepDays: number;
-  writeInterval: number;
+  flushInterval: number;
   writeBuffer: number;
   toFile: Array<string>;
   toStdout: Array<string>;

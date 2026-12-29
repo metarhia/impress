@@ -63,7 +63,7 @@ const threadUnits = (app, worker, kind) => ({
   thread: {
     started: async () => {
       app.ready++;
-      if (kind === 'worker') app.pool.release(worker);
+      if (kind === 'worker') app.pool.add(worker);
       if (app.threads.size !== app.ready) return;
       clearTimeout(impress.startTimer);
       impress.initialization = false;
@@ -102,10 +102,6 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
   }
   await link.open();
   app.links.set(worker, link);
-  if (kind === 'worker') {
-    app.pool.add(worker);
-    await app.pool.capture();
-  }
   app.threads.set(id, worker);
 
   worker.on('error', (error) => {
@@ -114,6 +110,7 @@ const startWorker = async (app, kind, thread, id = ++impress.lastWorkerId) => {
 
   worker.on('exit', (code) => {
     app.links.delete(worker);
+    app.pool.remove(worker);
     link.close();
     if (code !== 0) startWorker(app, kind, thread, id);
     else app.threads.delete(id);
@@ -134,6 +131,16 @@ const validateConfig = async (config, discovered) => {
   if (messages.length > 0) {
     await exit('Application server configuration is invalid', 1);
   }
+};
+
+// An empty pool rejects at once. A leased placeholder keeps it non-empty, so
+// calls made before the first worker is ready, or while it restarts, wait.
+const createPool = async (timeout, size) => {
+  const pool = new Pool({ timeout });
+  if (size === 0) return pool;
+  pool.add(null);
+  await pool.capture();
+  return pool;
 };
 
 const loadApplication = async (dir, master, discovered) => {
@@ -160,7 +167,8 @@ const loadApplication = async (dir, master, discovered) => {
   }
   const workers = config.workers;
   const threads = new Map();
-  const pool = new Pool({ timeout: workers.wait });
+  const poolSize = workers.pool || 0;
+  const pool = await createPool(workers.wait, poolSize);
   const links = new Map();
   const app = { root: PATH, path: dir, config, threads, pool, links, ready: 0 };
   const known = discovered.providers;
@@ -171,7 +179,6 @@ const loadApplication = async (dir, master, discovered) => {
     const kind = front ? 'balancer' : 'server';
     await startWorker(app, kind, thread);
   }
-  const poolSize = workers.pool || 0;
   for (let i = 0; i < poolSize; i++) await startWorker(app, 'worker', null);
   impress.applications.set(dir, app);
 };

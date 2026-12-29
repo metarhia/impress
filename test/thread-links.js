@@ -20,7 +20,7 @@ const FAILING_TEST = readFixture('links/failing-case.js');
 
 const LOG = {
   keepDays: 1,
-  writeInterval: 3000,
+  flushInterval: 3000,
   writeBuffer: 65536,
   toStdout: ['error', 'warn', 'info', 'debug'],
   toFile: [],
