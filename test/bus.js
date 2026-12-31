@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const path = require('node:path');
 
 const { Code } = require('../lib/code.js');
+const { prepare } = require('../lib/bus.js');
 
 const root = process.cwd();
 
@@ -36,4 +37,14 @@ test('lib/bus - should load bus correctly', async () => {
   assert.strictEqual(typeof bus.tree.math['.service'], 'function');
   const mathUrl = bus.tree.math['.service'].url;
   assert.strictEqual(mathUrl, 'https://api.mathjs.org');
+});
+
+test('lib/bus - should prepare unit with name and length fields', () => {
+  const url = 'http://worldtimeapi.org/api';
+  const unit = { name: 'worldTime', length: 5, url };
+  const service = prepare(unit, application);
+  assert.strictEqual(typeof service, 'function');
+  assert.deepStrictEqual({ ...service }, unit);
+  service.name = 'renamed';
+  assert.strictEqual(service.name, 'renamed');
 });

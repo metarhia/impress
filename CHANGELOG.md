@@ -12,6 +12,7 @@
   sorted order so one name keeps a stable certificate
 - Breaking: server.js host, ports, protocol, balancer, nagle, timeouts,
   queue, scheduler, workers, and cors moved to the new files and to groups
+- Fix bus: allow `name` and `length` fields in `.service.js` and method files
 
 ## [3.1.2][] - 2025-09-29
 
